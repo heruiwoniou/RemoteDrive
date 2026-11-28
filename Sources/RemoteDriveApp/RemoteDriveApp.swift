@@ -1,0 +1,348 @@
+import AppKit
+import RemoteDriveCore
+import SwiftUI
+
+@main
+struct RemoteDriveApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @ObservedObject private var model = AppModel.shared
+
+    var body: some Scene {
+        // A title (not just an icon label) is what the accessibility tree
+        // exposes, so the menu extra is addressable by name.
+        MenuBarExtra("RemoteDrive", systemImage: "externaldrive.connected.to.line.below") {
+            MenuContent(model: model)
+        }
+        .menuBarExtraStyle(.menu)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static private(set) var shared: AppDelegate!
+
+    private var signalSources: [DispatchSourceSignal] = []
+    private var mainWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppDelegate.shared = self
+        NSApp.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            AppModel.shared.start()
+        }
+        showMainWindow()
+
+        // Quitting from the Dock/Activity Monitor uses SIGTERM, which Cocoa
+        // does not turn into applicationWillTerminate by itself. Route it
+        // through NSApp.terminate so unmount/detach always run.
+        for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
+            signal(signalNumber, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(
+                signal: signalNumber,
+                queue: .main
+            )
+            source.setEventHandler {
+                // Do not route through NSApp.terminate: while a sheet (for
+                // example the password prompt) is up, AppKit defers
+                // termination and the process would never quit.
+                MainActor.assumeIsolated {
+                    AppModel.shared.shutdown()
+                }
+                exit(0)
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            AppModel.shared.shutdown()
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func showMainWindow() {
+        if mainWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 860, height: 540),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "RemoteDrive"
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(
+                rootView: MainView(model: AppModel.shared)
+                    .frame(minWidth: 760, minHeight: 460)
+            )
+            window.center()
+            mainWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+    }
+}
+
+// MARK: - Menu bar
+
+struct MenuContent: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Button("显示 RemoteDrive 窗口") {
+            AppDelegate.shared.showMainWindow()
+        }
+        Divider()
+
+        if model.connections.isEmpty {
+            Text("还没有连接")
+        } else {
+            ForEach(model.connections) { connection in
+                Button {
+                    toggle(connection)
+                } label: {
+                    Text("\(statusSymbol(connection)) \(connection.displayName)")
+                }
+            }
+        }
+
+        Divider()
+        Button("在 Finder 中打开 RemoteDrive") {
+            model.revealVolume()
+        }
+        Button("全部连接") { model.connectAll() }
+        Button("全部断开") { model.disconnectAll() }
+        Divider()
+        Button("设置…") {
+            AppDelegate.shared.showMainWindow()
+            model.showSettings = true
+        }
+        Divider()
+        Button("退出 RemoteDrive") {
+            NSApp.terminate(nil)
+        }
+        .keyboardShortcut("q")
+    }
+
+    private func statusSymbol(_ connection: Connection) -> String {
+        switch model.status(for: connection) {
+        case .mounted:
+            return "●"
+        case .connecting:
+            return "◐"
+        case .failed:
+            return "▲"
+        case .idle:
+            return "○"
+        }
+    }
+
+    private func toggle(_ connection: Connection) {
+        if model.status(for: connection).isMounted {
+            model.disconnect(connection)
+        } else {
+            model.connect(connection)
+        }
+    }
+}
+
+// MARK: - Main window
+
+struct MainView: View {
+    @ObservedObject var model: AppModel
+    @State private var editing: Connection?
+    @State private var isAdding = false
+    @State private var selection: UUID?
+
+    var body: some View {
+        Group {
+            if !model.setup.checked {
+                ProgressView("正在检查环境…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !model.setup.isReady {
+                SetupView(model: model)
+            } else {
+                connectionList
+            }
+        }
+        .alert(
+            "出错了",
+            isPresented: Binding(
+                get: { model.lastError != nil },
+                set: { if !$0 { model.lastError = nil } }
+            )
+        ) {
+            Button("好") { model.lastError = nil }
+        } message: {
+            Text(model.lastError ?? "")
+        }
+        .sheet(item: $model.pendingHostKey) { prompt in
+            HostKeySheet(model: model, prompt: prompt)
+        }
+        .sheet(item: $model.pendingSecret) { prompt in
+            SecretSheet(prompt: prompt)
+        }
+        .sheet(isPresented: $model.showSettings) {
+            SettingsSheet(loginItem: LoginItem.shared)
+        }
+        .sheet(isPresented: $isAdding) {
+            ConnectionEditor(
+                model: model,
+                connection: Connection(
+                    name: "",
+                    host: "",
+                    username: NSUserName(),
+                    remotePath: "/",
+                    auth: .agent
+                ),
+                isNew: true
+            )
+        }
+        .sheet(item: $editing) { connection in
+            ConnectionEditor(model: model, connection: connection, isNew: false)
+        }
+    }
+
+    private var connectionList: some View {
+        VStack(spacing: 0) {
+            List(selection: $selection) {
+                ForEach(model.connections) { connection in
+                    ConnectionRow(model: model, connection: connection)
+                        .tag(connection.id)
+                        .contextMenu {
+                            Button("连接") { model.connect(connection) }
+                            Button("断开") { model.disconnect(connection) }
+                            Button("在 Finder 中显示") { model.reveal(connection) }
+                            Button("复制路径") { model.copyPath(connection) }
+                            Divider()
+                            Button("编辑…") { editing = connection }
+                            Button("删除", role: .destructive) {
+                                model.deleteConnection(connection)
+                            }
+                        }
+                }
+            }
+            .listStyle(.inset)
+
+            Divider()
+            HStack(spacing: 8) {
+                Button {
+                    isAdding = true
+                } label: {
+                    Label("添加连接", systemImage: "plus")
+                }
+                .accessibilityLabel("添加连接")
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("在 Finder 中打开") { model.revealVolume() }
+                Button("全部断开") { model.disconnectAll() }
+                Button("全部连接") { model.connectAll() }
+                Button {
+                    model.showSettings = true
+                } label: {
+                    Label("设置", systemImage: "gearshape")
+                }
+                .accessibilityLabel("设置")
+            }
+            .padding(10)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    isAdding = true
+                } label: {
+                    Label("添加连接", systemImage: "plus")
+                }
+            }
+        }
+        .navigationTitle("RemoteDrive")
+    }
+
+    private var summary: String {
+        let mounted = model.connections.filter { model.status(for: $0).isMounted }.count
+        return "\(model.connections.count) 个连接，\(mounted) 个已连接 · \(RemoteDrivePaths.volumeRoot.path)"
+    }
+}
+
+struct ConnectionRow: View {
+    @ObservedObject var model: AppModel
+    let connection: Connection
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(color)
+                .frame(width: 9, height: 9)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(connection.displayName)
+                        .fontWeight(.medium)
+                    if connection.readOnly {
+                        Text("只读")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                    }
+                }
+                Text("\(connection.destination):\(connection.remotePath)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if case .failed(let message) = model.status(for: connection) {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer()
+
+            Text(model.status(for: connection).label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Button {
+                if model.status(for: connection).isMounted {
+                    model.disconnect(connection)
+                } else {
+                    model.connect(connection)
+                }
+            } label: {
+                Image(systemName: model.status(for: connection).isMounted
+                      ? "eject.fill" : "play.fill")
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.status(for: connection).isBusy)
+            .help(model.status(for: connection).isMounted ? "断开" : "连接")
+            .accessibilityLabel(model.status(for: connection).isMounted ? "断开" : "连接")
+
+            Button {
+                model.reveal(connection)
+            } label: {
+                Image(systemName: "folder")
+            }
+            .buttonStyle(.borderless)
+            .disabled(!model.status(for: connection).isMounted)
+            .help("在 Finder 中显示")
+            .accessibilityLabel("在 Finder 中显示")
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var color: Color {
+        switch model.status(for: connection) {
+        case .mounted: return .green
+        case .connecting: return .orange
+        case .failed: return .red
+        case .idle: return Color.secondary.opacity(0.4)
+        }
+    }
+}

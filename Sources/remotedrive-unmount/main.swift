@@ -1,0 +1,193 @@
+import Foundation
+import RemoteDriveCore
+
+// remotedrive-unmount
+//
+// Quit-time teardown for RemoteDrive. The app starts this process detached
+// right before it exits; the helper unmounts every connection under
+// /Volumes/RemoteDrive, detaches the sparsebundle, and removes leftover run
+// state. It also works as a standalone repair tool:
+//
+//     remotedrive-unmount            # clean up dead mounts only
+//     remotedrive-unmount --all      # also tear down connections still running
+//     remotedrive-unmount --all --detach
+//
+// Exit status: 0 when every mount was cleared, 1 otherwise.
+
+struct Options {
+    var force = false
+    var detachVolume = false
+    var delay: TimeInterval = 0
+    var retrySeconds: TimeInterval = 20
+    var parentPID: Int32?
+}
+
+func usage() -> String {
+    """
+    用法: remotedrive-unmount [选项]
+
+      --all              连同仍在运行的连接一起清理（退出应用时使用）
+      --detach           清理完成后 detach RemoteDrive 卷
+      --parent-pid PID   发起清理的应用进程号；若已有更新的实例在运行则跳过
+      --delay 秒         开始前等待的时间（默认 0）
+      --timeout 秒       每个挂载点重试卸载的总时长（默认 20）
+      -h, --help         显示本帮助
+    """
+}
+
+func parseOptions(_ arguments: [String]) throws -> Options {
+    var options = Options()
+    var index = 0
+
+    func value(for flag: String) throws -> String {
+        index += 1
+        guard index < arguments.count else {
+            throw HelperError.invalidArguments("\(flag) 缺少参数")
+        }
+        return arguments[index]
+    }
+
+    while index < arguments.count {
+        let argument = arguments[index]
+        switch argument {
+        case "--all", "--force":
+            options.force = true
+        case "--detach":
+            options.detachVolume = true
+        case "--parent-pid":
+            let raw = try value(for: argument)
+            guard let pid = Int32(raw) else {
+                throw HelperError.invalidArguments("无效的 pid: \(raw)")
+            }
+            options.parentPID = pid
+        case "--delay":
+            let raw = try value(for: argument)
+            guard let seconds = TimeInterval(raw), seconds >= 0 else {
+                throw HelperError.invalidArguments("无效的延迟: \(raw)")
+            }
+            options.delay = seconds
+        case "--timeout":
+            let raw = try value(for: argument)
+            guard let seconds = TimeInterval(raw), seconds > 0 else {
+                throw HelperError.invalidArguments("无效的超时: \(raw)")
+            }
+            options.retrySeconds = seconds
+        case "-h", "--help":
+            throw HelperError.helpRequested
+        default:
+            throw HelperError.invalidArguments("未知参数: \(argument)")
+        }
+        index += 1
+    }
+    return options
+}
+
+enum HelperError: Error, CustomStringConvertible {
+    case invalidArguments(String)
+    case helpRequested
+
+    var description: String {
+        switch self {
+        case .invalidArguments(let detail): return detail
+        case .helpRequested: return "help"
+        }
+    }
+}
+
+enum HelperLog {
+    static let url = RemoteDrivePaths.logsDirectory
+        .appendingPathComponent("unmount.log", isDirectory: false)
+
+    static func write(_ message: String) {
+        let formatter = ISO8601DateFormatter()
+        let line = "[\(formatter.string(from: Date()))] [\(getpid())] \(message)\n"
+        let fm = FileManager.default
+        try? fm.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        if let attributes = try? fm.attributesOfItem(atPath: url.path),
+           let size = attributes[.size] as? Int,
+           size > 256 * 1024 {
+            try? fm.removeItem(at: url)
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? Data(line.utf8).write(to: url)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+    }
+}
+
+// MARK: - Main
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+
+let options: Options
+do {
+    options = try parseOptions(arguments)
+} catch HelperError.helpRequested {
+    print(usage())
+    exit(0)
+} catch {
+    FileHandle.standardError.write(Data("\(error)\n\n\(usage())\n".utf8))
+    exit(2)
+}
+
+let parentPID = options.parentPID ?? getpid()
+
+if options.delay > 0 {
+    Thread.sleep(forTimeInterval: options.delay)
+}
+
+// A relaunch can beat the helper: the new instance then owns the volume. Tear
+// down what the old instance left behind, but never touch the new instance's
+// mounts and never detach its volume.
+let newerInstancePID = AppInstance.recordedPID().flatMap { recorded -> Int32? in
+    guard recorded != parentPID, CleanupService.isProcessRunning(recorded) else { return nil }
+    return recorded
+}
+var detach = options.detachVolume
+if let newerInstancePID {
+    detach = false
+    HelperLog.write("newer instance \(newerInstancePID) is running: keep its mounts, skip detach")
+}
+
+let report = StaleStateReconciler.reconcile(
+    force: options.force,
+    detachVolume: detach,
+    retrySeconds: options.retrySeconds,
+    protectSupervisorPID: newerInstancePID
+)
+
+var summary: [String] = []
+summary.append("force=\(options.force) detach=\(detach)")
+if !report.removedStates.isEmpty {
+    summary.append("states=\(report.removedStates.joined(separator: ","))")
+}
+if !report.unmounted.isEmpty {
+    summary.append("unmounted=\(report.unmounted.joined(separator: ","))")
+}
+if !report.kept.isEmpty {
+    summary.append("kept=\(report.kept.joined(separator: ","))")
+}
+if report.masterSweeps > 0 {
+    summary.append("masters=\(report.masterSweeps)")
+}
+if report.detachedVolume {
+    summary.append("detached")
+}
+if !report.failures.isEmpty {
+    summary.append("failures=\(report.failures.joined(separator: " | "))")
+}
+HelperLog.write(summary.joined(separator: " "))
+
+if report.failures.isEmpty {
+    AppInstance.clearPID(ifMatching: parentPID)
+    exit(0)
+}
+exit(1)
