@@ -22,6 +22,9 @@ public enum MountEngineError: Error, CustomStringConvertible {
     case staleMount(String)
     case trustRequired([HostKey])
     case unexpectedHostKeyChange(HostKey, HostKey)
+    case sshConfig(String)
+    case remotePath(String)
+    case hostKeyVerificationFailed(alias: String, changed: Bool)
     case askpassUnavailable
     case askpassHelperMissing(String)
     case cancelled
@@ -33,13 +36,22 @@ public enum MountEngineError: Error, CustomStringConvertible {
         case .mountPointNotEmpty(let path):
             return "挂载点非空，拒绝覆盖: \(path)"
         case .staleMount(let path):
-            return "挂载点上还有残留挂载: \(path)（先运行 unmount 清理）"
+            return "挂载点上还有残留挂载: \(path)（应用会自动清理并重试；命令行可用 remotedrive-unmount）"
         case .trustRequired(let keys):
             let list = keys.map { "\($0.keyType) \($0.fingerprint ?? "?")" }
                 .joined(separator: "\n  ")
             return "主机密钥未信任:\n  \(list)"
         case .unexpectedHostKeyChange(let old, let new):
             return "主机密钥已变化（可能是中间人攻击）: 旧 \(old.fingerprint ?? "?")，新 \(new.fingerprint ?? "?")"
+        case .sshConfig(let detail):
+            return detail
+        case .remotePath(let detail):
+            return detail
+        case .hostKeyVerificationFailed(let alias, let changed):
+            if changed {
+                return "\(alias) 的主机密钥已变化（可能是中间人攻击）。请先在终端运行 ssh \(alias) 检查。"
+            }
+            return "首次连接 \(alias)：请先在终端运行 ssh \(alias) 确认主机密钥，然后重试。"
         case .askpassUnavailable:
             return "密码认证需要 askpass"
         case .askpassHelperMissing(let path):
@@ -125,17 +137,32 @@ public final class MountEngine {
         }
 
         progress?(.hostKey)
-        let hostKeyStore = HostKeyStore()
-        do {
-            _ = try hostKeyStore.verify(
-                host: connection.host,
-                port: connection.port,
-                trustNew: trustNewHostKey
-            )
-        } catch HostKeyError.unknown(let keys) {
-            throw MountEngineError.trustRequired(keys)
-        } catch HostKeyError.changed(let old, let new) {
-            throw MountEngineError.unexpectedHostKeyChange(old, new)
+        let configHost: SSHConfigHost?
+        if let alias = connection.configAlias {
+            // An ssh_config host may only be reachable through ProxyJump, and
+            // its trusted key already lives in the user's own known_hosts, so
+            // ssh-keyscan is skipped here and ssh verifies the key itself.
+            do {
+                configHost = try SSHConfig.resolve(alias: alias)
+            } catch let error as SSHConfigError {
+                throw MountEngineError.sshConfig(error.description)
+            } catch {
+                throw MountEngineError.sshConfig("\(error)")
+            }
+        } else {
+            configHost = nil
+            let hostKeyStore = HostKeyStore()
+            do {
+                _ = try hostKeyStore.verify(
+                    host: connection.host,
+                    port: connection.port,
+                    trustNew: trustNewHostKey
+                )
+            } catch HostKeyError.unknown(let keys) {
+                throw MountEngineError.trustRequired(keys)
+            } catch HostKeyError.changed(let old, let new) {
+                throw MountEngineError.unexpectedHostKeyChange(old, new)
+            }
         }
 
         do {
@@ -145,9 +172,10 @@ public final class MountEngine {
 
             let socketPath = RemoteDrivePaths.masterSocket(for: name).path
             let masterConfiguration = SSHMasterConfiguration(
-                host: connection.host,
-                port: connection.port,
-                username: connection.username,
+                host: configHost?.hostname ?? connection.host,
+                port: configHost?.port ?? connection.port,
+                username: configHost?.user ?? connection.username,
+                sshConfigAlias: connection.configAlias,
                 socketPath: socketPath,
                 knownHostsPath: RemoteDrivePaths.knownHosts.path,
                 auth: connection.auth,
@@ -157,22 +185,35 @@ public final class MountEngine {
             )
             let newMaster = SSHMaster(configuration: masterConfiguration)
             progress?(.connecting)
-            try newMaster.start()
+            do {
+                try newMaster.start()
+            } catch SSHMasterError.startFailed(let detail) {
+                if let alias = connection.configAlias,
+                   let mapped = Self.mapHostKeyFailure(alias: alias, output: detail) {
+                    throw mapped
+                }
+                throw SSHMasterError.startFailed(detail)
+            }
             setComponents(askpass: askpass, master: newMaster, session: nil)
             try checkCancelled()
 
             progress?(.remotePath)
+            // `~/…` is the default in the editor, but neither the quoted
+            // preflight command nor sftp-server expands it; do it here over
+            // the authenticated connection.
+            let remotePath = try resolveRemotePath(master: newMaster)
             try newMaster.preflightDirectory(
-                connection.remotePath,
+                remotePath,
                 requireWritable: !connection.readOnly
             )
 
             let sessionConfiguration = SSHFSSessionConfiguration(
                 connectionName: name,
-                host: connection.host,
-                port: connection.port,
-                username: connection.username,
-                remotePath: connection.remotePath,
+                host: configHost?.hostname ?? connection.host,
+                port: configHost?.port ?? connection.port,
+                username: configHost?.user ?? connection.username,
+                sshConfigAlias: connection.configAlias,
+                remotePath: remotePath,
                 mountPoint: mountPoint,
                 controlPath: socketPath,
                 knownHostsPath: RemoteDrivePaths.knownHosts.path,
@@ -189,10 +230,10 @@ public final class MountEngine {
 
             let state = RunState(
                 name: name,
-                host: connection.host,
-                port: connection.port,
-                username: connection.username,
-                remotePath: connection.remotePath,
+                host: configHost?.hostname ?? connection.host,
+                port: configHost?.port ?? connection.port,
+                username: configHost?.user ?? connection.username,
+                remotePath: remotePath,
                 mountPoint: mountPoint,
                 socketPath: socketPath,
                 sshfsPID: newSession.pid,
@@ -289,14 +330,19 @@ public final class MountEngine {
     }
 
     private func startAskpassIfNeeded() throws -> AskpassServer? {
-        let requiresAskpass = connection.auth.kind == .password
-            || connection.auth.kind == .keyboardInteractive
+        let kind = connection.auth.kind
+        let wantsAskpass = kind == .password
+            || kind == .keyboardInteractive
+            || kind == .sshConfig
         guard let provider = secretProvider else {
-            if requiresAskpass {
+            // ssh_config connections can work without a prompt (agent, key
+            // without passphrase); SSHMaster then sets BatchMode=yes.
+            if kind == .password || kind == .keyboardInteractive {
                 throw MountEngineError.askpassUnavailable
             }
             return nil
         }
+        guard wantsAskpass else { return nil }
 
         let helper = RemoteDrivePaths.askpassHelper
         guard FileManager.default.isExecutableFile(atPath: helper) else {
@@ -311,6 +357,34 @@ public final class MountEngine {
         )
         try server.start()
         return server
+    }
+
+    private func resolveRemotePath(master: SSHMaster) throws -> String {
+        let path = connection.remotePath
+        guard RemotePath.requiresExpansion(path) else { return path }
+        do {
+            let home = try master.remoteHomeDirectory()
+            return try RemotePath.expand(path, home: home)
+        } catch let error as RemotePathError {
+            throw MountEngineError.remotePath(error.description)
+        } catch let error as SSHMasterError {
+            throw MountEngineError.remotePath(error.description)
+        }
+    }
+
+    /// Turns ssh's own host-key failure into a message that says what to do,
+    /// because alias connections are verified against ~/.ssh/known_hosts and
+    /// never reach the in-app trust sheet.
+    private static func mapHostKeyFailure(
+        alias: String,
+        output: String
+    ) -> MountEngineError? {
+        let text = output.lowercased()
+        guard text.contains("host key verification failed")
+            || text.contains("remote host identification has changed")
+        else { return nil }
+        let changed = text.contains("remote host identification has changed")
+        return .hostKeyVerificationFailed(alias: alias, changed: changed)
     }
 
     private static func randomToken() -> String {

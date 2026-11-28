@@ -110,6 +110,8 @@ struct CLI {
                 return try runSparsebundle(Array(arguments.dropFirst()))
             case "mount":
                 return try runMount(Array(arguments.dropFirst()))
+            case "ssh-hosts":
+                return try runSSHHosts(Array(arguments.dropFirst()))
             case "cleanup":
                 runCleanup()
                 return 0
@@ -160,6 +162,14 @@ struct CLI {
                     [--read-only] [--no-reconnect] [--askpass-from-env VAR]
                   建立 ControlMaster、预检远端路径并挂载 sshfs。
                   默认使用 SSH agent；--key 指定私钥。
+
+              mount --name N --ssh-config ALIAS --path P [options]
+                  用 ~/.ssh/config 里的主机别名连接：主机、端口、用户、密钥、
+                  ProxyJump 都取自配置文件，主机密钥用 ~/.ssh/known_hosts 校验。
+                  前后台行为同上。
+
+              ssh-hosts
+                  列出 ~/.ssh/config（含 Include）里的主机别名及其解析结果。
                   前台运行，Ctrl-C 或 SIGTERM 时清理。
 
               cleanup
@@ -487,45 +497,88 @@ struct CLI {
         }
     }
 
+    // MARK: ssh-hosts
+
+    private func runSSHHosts(_ args: [String]) throws -> Int32 {
+        guard args.isEmpty else {
+            emitError("用法: remotedrivectl ssh-hosts")
+            return 2
+        }
+        let aliases = SSHConfig.aliases()
+        guard !aliases.isEmpty else {
+            emit("\(SSHConfig.userConfigURL.path) 中没有具体主机别名")
+            return 0
+        }
+        for alias in aliases {
+            if let host = try? SSHConfig.resolve(alias: alias) {
+                emit("\(alias)\t\(host.description)")
+            } else {
+                emit("\(alias)\t<无法解析>")
+            }
+        }
+        return 0
+    }
+
     // MARK: mount
 
     private func runMount(_ args: [String]) throws -> Int32 {
         let parsed = try parseArguments(
             args,
             valueOptions: [
-                "name", "host", "port", "user", "path", "key",
+                "name", "host", "port", "user", "path", "key", "ssh-config",
                 "timeout", "server-alive-interval", "askpass-from-env"
             ],
             flagOptions: ["trust-host-key", "read-only", "no-reconnect"]
         )
         let rawName = try parsed.required("name")
-        let host = try parsed.required("host")
-        let username = try parsed.required("user")
         let remotePath = try parsed.required("path")
-        let port = Int(parsed.value("port") ?? "22") ?? 22
         let name = ConnectionName.sanitize(rawName)
         let readOnly = parsed.flags.contains("read-only")
         let reconnect = !parsed.flags.contains("no-reconnect")
         let timeout = Double(parsed.value("timeout") ?? "10") ?? 10
         let serverAliveInterval = Int(parsed.value("server-alive-interval") ?? "15") ?? 15
-        let auth: ConnectionAuth
-        if let keyPath = parsed.value("key"), !keyPath.isEmpty {
-            auth = .key(path: (keyPath as NSString).expandingTildeInPath)
-        } else {
-            auth = .agent
-        }
 
-        let connection = Connection(
-            name: name,
-            host: host,
-            port: port,
-            username: username,
-            remotePath: remotePath,
-            auth: auth,
-            readOnly: readOnly,
-            reconnect: reconnect,
-            serverAliveInterval: serverAliveInterval
-        )
+        let connection: Connection
+        if let alias = parsed.value("ssh-config"), !alias.isEmpty {
+            if parsed.value("host") != nil || parsed.value("user") != nil {
+                emitError("--ssh-config 与 --host/--user 不能同时使用")
+                return 2
+            }
+            let resolved = try? SSHConfig.resolve(alias: alias)
+            connection = Connection(
+                name: name,
+                host: resolved?.hostname ?? alias,
+                sshConfigAlias: alias,
+                port: resolved?.port ?? 22,
+                username: resolved?.user ?? NSUserName(),
+                remotePath: remotePath,
+                auth: .sshConfig,
+                readOnly: readOnly,
+                reconnect: reconnect,
+                serverAliveInterval: serverAliveInterval
+            )
+        } else {
+            let host = try parsed.required("host")
+            let username = try parsed.required("user")
+            let port = Int(parsed.value("port") ?? "22") ?? 22
+            let auth: ConnectionAuth
+            if let keyPath = parsed.value("key"), !keyPath.isEmpty {
+                auth = .key(path: (keyPath as NSString).expandingTildeInPath)
+            } else {
+                auth = .agent
+            }
+            connection = Connection(
+                name: name,
+                host: host,
+                port: port,
+                username: username,
+                remotePath: remotePath,
+                auth: auth,
+                readOnly: readOnly,
+                reconnect: reconnect,
+                serverAliveInterval: serverAliveInterval
+            )
+        }
         let engine = MountEngine(connection: connection)
         if let envName = parsed.value("askpass-from-env") {
             // Test hook: answer ssh prompts (password or key passphrase) from

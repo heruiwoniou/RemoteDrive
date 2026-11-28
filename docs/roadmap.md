@@ -111,8 +111,9 @@ Scripts/
 - [x] 密码存储（签名构建用钥匙串，ad-hoc 构建用 0600 文件）、askpass helper、首次启动环境检测
 - [x] 启动 attach + 自动连接；退出/SIGTERM 卸载全部并 detach（退出时交给 `remotedrive-unmount`）
 - [x] 崩溃后 `StaleStateReconciler` 清理残留挂载与状态
-- [x] XCTest / swift-testing（`swift test`，27 项）
+- [x] XCTest / swift-testing（`swift test`，47 项）
 - [x] 登录项（`SMAppService`，「设置」sheet 的开关）
+- [x] `~/.ssh/config` 主机别名连接（GUI 编辑器 + `remotedrivectl --ssh-config` / `ssh-hosts`）
 - [ ] 偏好设置窗口（设置 sheet 目前只有登录项）
 - [ ] GUI 验收剩余项：菜单栏菜单、Finder「位置」侧边栏（需人工或屏幕录制权限）、注销后自动启动（需人工）
 

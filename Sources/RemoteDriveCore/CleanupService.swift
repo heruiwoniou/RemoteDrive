@@ -48,7 +48,6 @@ public enum CleanupService {
             return nil
         }
 
-        let needle = "--volname \(volname) --dontbrowse=true"
         for line in result.stdout.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             let parts = trimmed.split(
@@ -56,13 +55,38 @@ public enum CleanupService {
                 whereSeparator: \.isWhitespace
             )
             guard parts.count == 2,
-                  let pid = Int32(parts[0]),
-                  parts[1].contains("go-nfsv4"),
-                  parts[1].contains(needle)
+                  let pid = Int32(parts[0])
             else { continue }
+            let command = String(parts[1])
+            guard isHelperCommand(command, volname: volname) else { continue }
             return pid
         }
         return nil
+    }
+
+    /// True when `command` is the FUSE-T helper process for `volname`.
+    /// The helper takes `--volname <name>` plus per-mount flags such as `-r`
+    /// (read-only) before `--dontbrowse=true`, so the volume name must be
+    /// matched as a token, not as part of a fixed substring.
+    static func isHelperCommand(_ command: String, volname: String) -> Bool {
+        command.contains("go-nfsv4")
+            && command.contains("--dontbrowse=true")
+            && hasArgument(command, name: "--volname", value: volname)
+    }
+
+    /// True when `command` contains `--option value` with `value` as a whole
+    /// token (`--volname home` must not match `--volname home.host`).
+    private static func hasArgument(_ command: String, name: String, value: String) -> Bool {
+        let needle = "\(name) \(value)"
+        var searchRange = command.startIndex..<command.endIndex
+        while let found = command.range(of: needle, range: searchRange) {
+            let end = found.upperBound
+            if end == command.endIndex || command[end].isWhitespace {
+                return true
+            }
+            searchRange = end..<command.endIndex
+        }
+        return false
     }
 
     public static func terminateHelper(volname: String) {
@@ -184,10 +208,31 @@ public enum CleanupService {
     /// A synchronous wait is unreliable here: FUSE-T's umount can sit in the
     /// kernel for a long time even though the unmount completes shortly after,
     /// and killing it on timeout leaves the mount behind.
+    ///
+    /// When `umount` refuses (a dead FUSE-T mount answers `EPERM` to this
+    /// process while the same command works from a terminal), the unmount is
+    /// retried through DiskArbitration.
     @discardableResult
     public static func forceUnmountAndWait(
         _ mountPoint: String,
         timeout: TimeInterval = 6
+    ) -> Bool {
+        if userForceUnmountAndWait(mountPoint, timeout: timeout) {
+            return true
+        }
+        let attempt = DiskArbitrationUnmount.unmount(mountPoint, timeout: 8)
+        if attempt.cleared {
+            lastUnmountOutput = ""
+        } else if !attempt.detail.isEmpty {
+            lastUnmountOutput += "；DiskArbitration: \(attempt.detail)"
+        }
+        return attempt.cleared
+    }
+
+    @discardableResult
+    private static func userForceUnmountAndWait(
+        _ mountPoint: String,
+        timeout: TimeInterval
     ) -> Bool {
         if !MountTable.isMounted(mountPoint) {
             return true

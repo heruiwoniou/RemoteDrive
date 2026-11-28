@@ -16,6 +16,10 @@ public struct SSHMasterConfiguration: Sendable {
     public var host: String
     public var port: Int
     public var username: String
+    /// Host alias from `~/.ssh/config`. When set it replaces
+    /// `user@host` as the destination and the config file supplies the real
+    /// host, port, identity and proxy settings.
+    public var sshConfigAlias: String?
     public var socketPath: String
     public var knownHostsPath: String
     public var auth: ConnectionAuth
@@ -31,6 +35,7 @@ public struct SSHMasterConfiguration: Sendable {
         host: String,
         port: Int = 22,
         username: String,
+        sshConfigAlias: String? = nil,
         socketPath: String,
         knownHostsPath: String,
         auth: ConnectionAuth,
@@ -45,6 +50,7 @@ public struct SSHMasterConfiguration: Sendable {
         self.host = host
         self.port = port
         self.username = username
+        self.sshConfigAlias = sshConfigAlias
         self.socketPath = socketPath
         self.knownHostsPath = knownHostsPath
         self.auth = auth
@@ -94,7 +100,7 @@ public final class SSHMaster {
     }
 
     public var destination: String {
-        "\(configuration.username)@\(configuration.host)"
+        configuration.sshConfigAlias ?? "\(configuration.username)@\(configuration.host)"
     }
 
     public func start() throws {
@@ -136,7 +142,14 @@ public final class SSHMaster {
             timeout: TimeInterval(configuration.connectTimeout + 20)
         )
         guard result.succeeded else {
-            throw SSHMasterError.startFailed(result.combinedOutput)
+            // With -E, ssh writes errors to the log file instead of stderr,
+            // so combinedOutput alone would be empty.
+            let detail = [result.combinedOutput, readLogTail()]
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            throw SSHMasterError.startFailed(
+                detail.isEmpty ? "ssh 退出码 \(result.status)" : detail
+            )
         }
 
         // `ssh -f` can return before the control socket is ready. Poll briefly
@@ -207,6 +220,28 @@ public final class SSHMaster {
         throw SSHMasterError.preflightFailed(result.combinedOutput)
     }
 
+    /// Returns the remote login's home directory. Used to expand `~/…` remote
+    /// paths: sftp-server and our quoted preflight command do not expand `~`.
+    public func remoteHomeDirectory() throws -> String {
+        let result = try ProcessRunner.run(
+            executable: RemoteDrivePaths.ssh,
+            arguments: [
+                "-S", configuration.socketPath,
+                "-o", "BatchMode=yes",
+                destination,
+                "printf '%s' \"$HOME\""
+            ],
+            timeout: 20
+        )
+        let home = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard result.succeeded, home.hasPrefix("/") else {
+            throw SSHMasterError.preflightFailed(
+                result.combinedOutput.isEmpty ? "无法读取远端 $HOME" : result.combinedOutput
+            )
+        }
+        return home
+    }
+
     public func stop() {
         _ = try? ProcessRunner.run(
             executable: RemoteDrivePaths.ssh,
@@ -224,25 +259,42 @@ public final class SSHMaster {
     // MARK: - Command construction
 
     private func baseArguments(includingFork: Bool) -> [String] {
+        let usingConfig = configuration.sshConfigAlias != nil
         var arguments: [String] = []
         if includingFork {
             arguments += ["-M", "-S", configuration.socketPath, "-N", "-f"]
         } else {
             arguments += ["-S", configuration.socketPath]
         }
-        arguments += ["-p", String(configuration.port)]
+        // With an ssh_config alias, host/port/user come from the config file;
+        // passing them again would override it (and break ProxyJump, whose
+        // target host is not the user@host we show in the UI).
+        if !usingConfig {
+            arguments += ["-p", String(configuration.port)]
+        }
         arguments += ["-o", "ConnectTimeout=\(configuration.connectTimeout)"]
         arguments += ["-o", "ServerAliveInterval=\(configuration.serverAliveInterval)"]
         arguments += ["-o", "ServerAliveCountMax=\(configuration.serverAliveCountMax)"]
         arguments += ["-o", "ControlPersist=\(configuration.controlPersist)"]
         arguments += ["-o", "StrictHostKeyChecking=yes"]
-        arguments += ["-o", "UserKnownHostsFile=\(Self.sshConfigValue(configuration.knownHostsPath))"]
+        if !usingConfig {
+            arguments += ["-o", "UserKnownHostsFile=\(Self.sshConfigValue(configuration.knownHostsPath))"]
+        }
         arguments += ["-o", "LogLevel=\(configuration.masterLogPath == nil ? "ERROR" : "DEBUG")"]
         if let masterLogPath = configuration.masterLogPath {
             arguments += ["-E", masterLogPath]
         }
 
         switch configuration.auth.kind {
+        case .sshConfig:
+            // Keep ssh's own auth order (IdentitiesOnly, IdentityFile,
+            // PreferredAuthentications, ProxyJump). A missing agent/key is
+            // reported by ssh itself; without askpass fail fast instead of
+            // waiting on a terminal prompt.
+            arguments += ["-o", "NumberOfPasswordPrompts=1"]
+            if configuration.askpass == nil {
+                arguments += ["-o", "BatchMode=yes"]
+            }
         case .key:
             if let keyPath = configuration.auth.keyPath, !keyPath.isEmpty {
                 arguments += ["-i", keyPath]

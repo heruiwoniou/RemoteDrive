@@ -152,10 +152,15 @@ struct ConnectionEditor: View {
     let isNew: Bool
 
     @State private var name = ""
+    @State private var useSSHConfig = false
+    @State private var sshAlias = ""
+    @State private var sshConfigHosts: [String] = []
+    @State private var resolvedConfig: SSHConfigHost?
+    @State private var configErrorMessage: String?
     @State private var host = ""
     @State private var port = "22"
     @State private var username = ""
-    @State private var remotePath = "/"
+    @State private var remotePath = "~/"
     @State private var authKind: ConnectionAuthKind = .agent
     @State private var keyPath = ""
     @State private var readOnly = false
@@ -172,30 +177,75 @@ struct ConnectionEditor: View {
 
             Form {
                 TextField("名称", text: $name, prompt: Text("例如 server-a"))
-                TextField("主机", text: $host, prompt: Text("example.com"))
-                TextField("端口", text: $port)
-                TextField("用户名", text: $username)
-                TextField("远端路径", text: $remotePath, prompt: Text("/home/me"))
 
-                Picker("认证方式", selection: $authKind) {
-                    Text("SSH agent").tag(ConnectionAuthKind.agent)
-                    Text("私钥文件").tag(ConnectionAuthKind.key)
-                    Text("密码").tag(ConnectionAuthKind.password)
+                Picker("连接方式", selection: $useSSHConfig) {
+                    Text("手动填写").tag(false)
+                    Text("使用 ~/.ssh/config").tag(true)
                 }
 
-                if authKind == .key {
+                if useSSHConfig {
                     HStack {
-                        TextField("私钥路径", text: $keyPath, prompt: Text("~/.ssh/id_ed25519"))
-                        Button("选择…") { chooseKey() }
+                        TextField(
+                            "SSH 主机",
+                            text: $sshAlias,
+                            prompt: Text("~/.ssh/config 里的 Host 名，例如 dev")
+                        )
+                        Menu("选择…") {
+                            if sshConfigHosts.isEmpty {
+                                Text("~/.ssh/config 里没有具体主机")
+                            } else {
+                                ForEach(sshConfigHosts, id: \.self) { alias in
+                                    Button(alias) { sshAlias = alias }
+                                }
+                            }
+                        }
+                        .fixedSize()
+                        .disabled(sshConfigHosts.isEmpty)
                     }
+
+                    if let resolvedConfig {
+                        Text("→ \(resolvedConfig.description)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if let configErrorMessage {
+                        Text(configErrorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
+                    Text("主机、端口、用户名、密钥和跳板机都取自 ~/.ssh/config。主机密钥由 ssh 用 ~/.ssh/known_hosts 校验：首次连接请先在终端运行 ssh \(sshAlias.isEmpty ? "<主机名>" : sshAlias) 确认。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    TextField("主机", text: $host, prompt: Text("example.com"))
+                    TextField("端口", text: $port)
+                    TextField("用户名", text: $username)
                 }
 
-                if authKind == .password || authKind == .key {
-                    SecureField(
-                        authKind == .password ? "密码" : "私钥口令（可选）",
-                        text: $password
-                    )
-                    Toggle("保存到钥匙串", isOn: $savePassword)
+                TextField("远端路径", text: $remotePath, prompt: Text("~/ 或 /home/me"))
+
+                if !useSSHConfig {
+                    Picker("认证方式", selection: $authKind) {
+                        Text("SSH agent").tag(ConnectionAuthKind.agent)
+                        Text("私钥文件").tag(ConnectionAuthKind.key)
+                        Text("密码").tag(ConnectionAuthKind.password)
+                    }
+
+                    if authKind == .key {
+                        HStack {
+                            TextField("私钥路径", text: $keyPath, prompt: Text("~/.ssh/id_ed25519"))
+                            Button("选择…") { chooseKey() }
+                        }
+                    }
+
+                    if authKind == .password || authKind == .key {
+                        SecureField(
+                            authKind == .password ? "密码" : "私钥口令（可选）",
+                            text: $password
+                        )
+                        Toggle("保存到钥匙串", isOn: $savePassword)
+                    }
                 }
 
                 Toggle("只读挂载", isOn: $readOnly)
@@ -219,20 +269,64 @@ struct ConnectionEditor: View {
             }
             .padding(20)
         }
-        .frame(width: 520, height: 520)
+        .frame(width: 520, height: 560)
         .onAppear(perform: load)
+        .onChange(of: useSSHConfig) { enabled in
+            // The editor can start in manual mode; load the alias list when
+            // the user switches, otherwise the "选择…" menu stays empty.
+            if enabled, sshConfigHosts.isEmpty {
+                sshConfigHosts = SSHConfig.aliases()
+            }
+        }
+        .task(id: sshAlias) {
+            await resolveAliasIfNeeded()
+        }
     }
 
     private func load() {
         name = connection.name
+        useSSHConfig = connection.configAlias != nil
+        sshAlias = connection.sshConfigAlias ?? ""
         host = connection.host
         port = String(connection.port)
         username = connection.username
         remotePath = connection.remotePath
-        authKind = connection.auth.kind
+        authKind = connection.auth.kind == .sshConfig ? .agent : connection.auth.kind
         keyPath = connection.auth.keyPath ?? ""
         readOnly = connection.readOnly
         autoConnect = connection.autoConnect
+        if useSSHConfig {
+            sshConfigHosts = SSHConfig.aliases()
+        }
+    }
+
+    /// Shows what ssh would actually use for the typed alias. Runs ssh -G off
+    /// the main thread; the delay keeps typing from spawning a process per key.
+    private func resolveAliasIfNeeded() async {
+        guard useSSHConfig else {
+            resolvedConfig = nil
+            configErrorMessage = nil
+            return
+        }
+        let alias = sshAlias.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !alias.isEmpty else {
+            resolvedConfig = nil
+            configErrorMessage = nil
+            return
+        }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard !Task.isCancelled else { return }
+
+        let outcome: (SSHConfigHost?, String?) = await Task.detached {
+            do {
+                return (try SSHConfig.resolve(alias: alias), nil)
+            } catch {
+                return (nil, "\(error)")
+            }
+        }.value
+        guard !Task.isCancelled, alias == sshAlias else { return }
+        resolvedConfig = outcome.0
+        configErrorMessage = outcome.1
     }
 
     private func chooseKey() {
@@ -249,33 +343,56 @@ struct ConnectionEditor: View {
     }
 
     private func save() {
-        guard let portValue = Int(port) else {
-            errorMessage = "端口必须是数字"
-            return
-        }
-
-        let auth: ConnectionAuth
-        switch authKind {
-        case .key:
-            auth = .key(path: (keyPath as NSString).expandingTildeInPath)
-        case .password:
-            auth = .password
-        case .keyboardInteractive:
-            auth = .keyboardInteractive
-        case .agent:
-            auth = .agent
-        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var updated = connection
-        updated.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.port = portValue
-        updated.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.name = trimmedName
         updated.remotePath = remotePath
-        updated.auth = auth
         updated.readOnly = readOnly
         updated.autoConnect = autoConnect
         updated.updatedAt = Date()
+
+        if useSSHConfig {
+            let alias = sshAlias.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard SSHConfig.isValidAlias(alias) else {
+                errorMessage = SSHConfigError.invalidAlias(sshAlias).description
+                return
+            }
+            // Fill in what ssh resolves so lists, logs and the saved JSON stay
+            // meaningful even when ~/.ssh/config changes later.
+            let resolved = try? SSHConfig.resolve(alias: alias)
+            updated.sshConfigAlias = alias
+            updated.host = resolved?.hostname ?? alias
+            updated.port = resolved?.port ?? connection.port
+            updated.username = resolved?.user ?? connection.username
+            updated.auth = .sshConfig
+            if updated.name.isEmpty {
+                updated.name = alias
+            }
+        } else {
+            guard let portValue = Int(port) else {
+                errorMessage = "端口必须是数字"
+                return
+            }
+
+            let auth: ConnectionAuth
+            switch authKind {
+            case .key:
+                auth = .key(path: (keyPath as NSString).expandingTildeInPath)
+            case .password:
+                auth = .password
+            case .keyboardInteractive:
+                auth = .keyboardInteractive
+            case .sshConfig, .agent:
+                auth = .agent
+            }
+
+            updated.sshConfigAlias = nil
+            updated.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.port = portValue
+            updated.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.auth = auth
+        }
 
         do {
             try updated.validate()

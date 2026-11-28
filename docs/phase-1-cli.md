@@ -44,9 +44,16 @@ remotedrivectl sparsebundle status|create|attach|detach
 remotedrivectl mount --name N --host H --user U --path P \
     [--port P] [--key PATH] [--trust-host-key] [--read-only] [--no-reconnect] \
     [--timeout S] [--server-alive-interval S]
+remotedrivectl mount --name N --ssh-config ALIAS --path P [其他选项]
+remotedrivectl ssh-hosts
 remotedrivectl list
 remotedrivectl unmount <name>
 ```
+
+`--ssh-config ALIAS` 用 `~/.ssh/config` 里的主机别名连接：HostName/User/Port/
+IdentityFile/ProxyJump/Include 都由 ssh 自己应用，主机密钥用用户的
+`~/.ssh/known_hosts` 校验（与 `--host/--user` 互斥）。`ssh-hosts` 列出 config
+里的具体主机及 `ssh -G` 解析结果。详见 [phase-2-app.md §5.10](phase-2-app.md)。
 
 `mount` 在前台运行 supervisor：Ctrl-C / SIGTERM / SIGHUP 都会走统一清理路径。
 

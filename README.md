@@ -27,16 +27,20 @@ Finder 侧边栏只出现 `RemoteDrive` 一个卷；每个连接是它下面的�
 
 **Phase 2 进行中**：菜单栏应用 `RemoteDrive.app`（SwiftUI + AppKit）已可构建、安装、运行：
 连接列表与编辑器、主机密钥确认、密码/钥匙串、首次启动检测、登录时启动（`SMAppService`，
-见「设置」）、退出与崩溃恢复清理都已实现，
-并在 VM 中完成自动化验收（启动自动挂载、添加/删除连接、退出清理、退出后立刻重启、登录项开关）。
+见「设置」）、直接使用 `~/.ssh/config` 的主机别名（含 ProxyJump/Include）、退出与崩溃恢复清理都已实现，
+并在 VM 中完成自动化验收（启动自动挂载、添加/删除连接、退出清理、退出后立刻重启、登录项开关、ssh 别名连接）。
+新建连接的远端路径默认 `~/`（`~` 由应用通过 SSH 查询远端 `$HOME` 展开后再交给 sshfs）。
 退出时应用只做快速取消（约 100 ms），实际卸载/清理交给 `remotedrive-unmount` 独立进程完成。
 
 ```bash
 swift build
-swift test                                       # 27 项 swift-testing 单元测试
+swift test                                       # 47 项 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
+# 或者直接用 ~/.ssh/config 里的主机别名（ProxyJump/Include/IdentityFile 都会生效）
+swift run remotedrivectl ssh-hosts
+swift run remotedrivectl mount --name dev --ssh-config dev --path /home/me/project
 swift run remotedrivectl list
 swift run remotedrivectl unmount dev
 ```
@@ -104,6 +108,8 @@ Scripts/
 - Finder 的 Eject 在子挂载活动时会失败；MVP 提供「Disconnect All」，后续用 DiskArbitration 协调。
 - 登录项已接 `SMAppService`（「设置」里的开关）；「偏好设置」窗口尚未实现，设置只有一个 sheet。
   "登录后真的自动启动"需要在真机注销/重启验证。
+- `~/.ssh/config` 别名连接的主机密钥交给用户自己的 `~/.ssh/known_hosts`（首次连接需先在终端
+  `ssh <alias>` 接受一次），不会出现应用内的指纹确认。
 - 菜单栏状态项在辅助功能树里没有名字，Finder「位置」侧边栏在 macOS 26 的 AX 树里不暴露，
   这两处只能人工验收。
 - FUSE-T 商业分发需要商业许可。

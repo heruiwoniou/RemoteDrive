@@ -5,6 +5,10 @@ public enum ConnectionAuthKind: String, Codable, Sendable {
     case keyboardInteractive
     case key
     case agent
+    /// Let `~/.ssh/config` and the ssh agent decide (IdentityFile,
+    /// PreferredAuthentications, ProxyJump, ...). Used by connections that
+    /// reference a config host alias.
+    case sshConfig
 }
 
 public struct ConnectionAuth: Codable, Equatable, Sendable {
@@ -20,6 +24,7 @@ public struct ConnectionAuth: Codable, Equatable, Sendable {
     public static let password = ConnectionAuth(kind: .password)
     public static let keyboardInteractive = ConnectionAuth(kind: .keyboardInteractive)
     public static let agent = ConnectionAuth(kind: .agent)
+    public static let sshConfig = ConnectionAuth(kind: .sshConfig)
 
     public static func key(path: String) -> ConnectionAuth {
         ConnectionAuth(kind: .key, keyPath: path)
@@ -30,6 +35,10 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var name: String
     public var host: String
+    /// When set, the connection is defined by this host alias from the user's
+    /// `~/.ssh/config`. ssh and sshfs then get the alias as the destination, so
+    /// HostName/User/Port/IdentityFile/ProxyJump/Include all apply.
+    public var sshConfigAlias: String?
     public var port: Int
     public var username: String
     public var remotePath: String
@@ -45,6 +54,7 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         id: UUID = UUID(),
         name: String,
         host: String,
+        sshConfigAlias: String? = nil,
         port: Int = 22,
         username: String,
         remotePath: String,
@@ -59,6 +69,7 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         self.id = id
         self.name = name
         self.host = host
+        self.sshConfigAlias = sshConfigAlias
         self.port = port
         self.username = username
         self.remotePath = remotePath
@@ -75,8 +86,17 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         ConnectionName.sanitize(name)
     }
 
+    /// The host alias when the connection comes from `~/.ssh/config`.
+    public var configAlias: String? {
+        guard let alias = sshConfigAlias?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !alias.isEmpty
+        else { return nil }
+        return alias
+    }
+
+    /// The argument ssh/sshfs get as the destination (without the path).
     public var destination: String {
-        "\(username)@\(host)"
+        configAlias ?? "\(username)@\(host)"
     }
 
     public var mountPoint: URL {
@@ -87,20 +107,26 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         if ConnectionName.sanitize(name).isEmpty {
             throw ConnectionValidationError.invalidName
         }
-        guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !host.contains(where: { $0.isWhitespace }),
-              !host.contains("/")
-        else {
-            throw ConnectionValidationError.invalidHost
-        }
-        guard (1...65535).contains(port) else {
-            throw ConnectionValidationError.invalidPort
-        }
-        guard !username.isEmpty,
-              !username.contains(where: { $0.isWhitespace }),
-              !username.contains("@")
-        else {
-            throw ConnectionValidationError.invalidUsername
+        if let alias = configAlias {
+            guard SSHConfig.isValidAlias(alias) else {
+                throw ConnectionValidationError.invalidSSHConfigAlias(alias)
+            }
+        } else {
+            guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !host.contains(where: { $0.isWhitespace }),
+                  !host.contains("/")
+            else {
+                throw ConnectionValidationError.invalidHost
+            }
+            guard (1...65535).contains(port) else {
+                throw ConnectionValidationError.invalidPort
+            }
+            guard !username.isEmpty,
+                  !username.contains(where: { $0.isWhitespace }),
+                  !username.contains("@")
+            else {
+                throw ConnectionValidationError.invalidUsername
+            }
         }
         guard !remotePath.isEmpty, !remotePath.contains("\0") else {
             throw ConnectionValidationError.invalidRemotePath
@@ -119,6 +145,7 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
 public enum ConnectionValidationError: Error, Equatable, CustomStringConvertible {
     case invalidName
     case invalidHost
+    case invalidSSHConfigAlias(String)
     case invalidPort
     case invalidUsername
     case invalidRemotePath
@@ -129,6 +156,8 @@ public enum ConnectionValidationError: Error, Equatable, CustomStringConvertible
         switch self {
         case .invalidName: return "连接名无效"
         case .invalidHost: return "主机名无效"
+        case .invalidSSHConfigAlias(let alias):
+            return "SSH 主机名无效: \(alias)（不能含空格、@、: 或 /，也不能以 - 开头）"
         case .invalidPort: return "端口必须在 1...65535 之间"
         case .invalidUsername: return "用户名无效"
         case .invalidRemotePath: return "远端路径无效"

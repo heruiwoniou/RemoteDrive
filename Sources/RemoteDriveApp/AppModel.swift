@@ -92,9 +92,12 @@ final class AppModel: ObservableObject {
         AppInstance.recordCurrentPID()
 
         Task.detached { [weak self] in
+            // Check the environment first: a wedged leftover mount can make
+            // reconciliation slow, and the window should not sit on
+            // "正在检查环境…" while that happens.
+            await self?.checkSetup()
             // Clear leftovers from a crash before attaching the volume.
             _ = StaleStateReconciler.reconcile()
-            await self?.checkSetup()
             await self?.autoConnect()
         }
     }
@@ -243,6 +246,16 @@ final class AppModel: ObservableObject {
                         self.pendingHostKey = HostKeyPrompt(connection: connection, keys: keys)
                     } else {
                         self.statuses[connectionID] = .failed(error.description)
+                        // A quit (or a dead FUSE-T mount) can leave the mount
+                        // point busy. Try to clear it and reconnect once
+                        // instead of asking the user to run a CLI command.
+                        if case .staleMount(let mountPoint) = error, !retrying {
+                            self.statuses[connectionID] = .failed("正在清理残留挂载…")
+                            self.recoverStaleMount(
+                                connection: connection,
+                                mountPoint: mountPoint
+                            )
+                        }
                         // After a quit-and-relaunch, the old instance's mount
                         // may still be alive while its teardown helper runs.
                         if case .alreadyMounted(_, let pid, let mountPoint) = error, !retrying {
@@ -258,6 +271,36 @@ final class AppModel: ObservableObject {
                 Task { @MainActor [weak self] in
                     self?.engines[connectionID] = nil
                     self?.statuses[connectionID] = .failed("\(error)")
+                }
+            }
+        }
+    }
+
+    /// Clears a leftover sub-mount left by a previous instance (or by a FUSE-T
+    /// mount whose server died), then tries the connection once more.
+    ///
+    /// The cleanup targets only this mount point and keeps retrying for a while:
+    /// a dead FUSE-T mount refuses `umount` with EPERM until its helper is gone,
+    /// which can take a few seconds after a quit.
+    private func recoverStaleMount(connection: Connection, mountPoint: String) {
+        let connectionID = connection.id
+        Task.detached { [weak self] in
+            let cleared = StaleStateReconciler.clearLeftoverMount(
+                mountPoint,
+                retrySeconds: 20,
+                protectSupervisorPID: getpid()
+            )
+            await MainActor.run {
+                guard let self, self.engines[connectionID] == nil else { return }
+                if cleared {
+                    self.connect(connection, retrying: true)
+                } else {
+                    let detail = CleanupService.lastUnmountOutput
+                    self.statuses[connectionID] = .failed(
+                        "残留挂载无法自动清理：\(mountPoint)"
+                            + (detail.isEmpty ? "" : "（\(detail)）")
+                            + "。请在终端运行 sudo umount -f \(mountPoint) 后重试。"
+                    )
                 }
             }
         }

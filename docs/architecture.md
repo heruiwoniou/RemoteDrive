@@ -52,6 +52,7 @@ RemoteDrive.app (menu bar + main window)
 │   ├── SSHFSSession             // sshfs -f + ControlPath
 │   ├── ConnectionSupervisor     // 状态机、超时、重连
 │   ├── CleanupService           // SIGTERM / umount -f / helper 清理
+│   ├── DiskArbitrationUnmount   // umount 被拒时的 DADiskUnmount 兜底（独立线程 + 超时）
 │   └── Diagnostics              // os.Logger + 文件日志
 └── Helpers
     └── RemoteDriveAskpass       // SSH_ASKPASS 辅助程序
@@ -120,10 +121,11 @@ struct Connection: Codable, Identifiable, Sendable {
     let id: UUID
     var name: String                 // 显示名，也是 Finder 子目录名
     var host: String
+    var sshConfigAlias: String?      // 有值时用 ~/.ssh/config 的主机别名连接
     var port: Int                    // default 22
     var username: String
     var remotePath: String
-    var auth: AuthMethod             // .password, .key(path), .keyboardInteractive
+    var auth: AuthMethod             // .password, .key(path), .keyboardInteractive, .agent, .sshConfig
     var readOnly: Bool
     var autoConnect: Bool
     var reconnect: Bool
@@ -132,6 +134,11 @@ struct Connection: Codable, Identifiable, Sendable {
     var updatedAt: Date
 }
 ```
+
+`sshConfigAlias` 存在时，`host/port/username` 只是 `ssh -G` 解析出来的展示值，
+真正连的是别名本身（ProxyJump/Include 由 ssh 处理），见
+[phase-2-app.md §5.10](phase-2-app.md)。字段是 optional，旧版 `connections.json`
+无需迁移。
 
 存储：`~/Library/Application Support/RemoteDrive/connections.json`，原子写入（写临时文件 + rename），文件权限 0600。
 
@@ -253,10 +260,13 @@ master 生命周期：
 1. `SIGTERM` sshfs；
 2. 最多等 5 秒；
 3. 仍在则 `SIGKILL` sshfs；
-4. 查找 `go-nfsv4 --volname <name>`，`SIGTERM`；
+4. 查找 `go-nfsv4 --volname <name>`（按 token 匹配，只读挂载的 `-r` 夹在中间也能命中），`SIGTERM`；
 5. 如果 mount table 里仍有该挂载点，执行 `/sbin/umount -f <mountpoint>`；
-6. `ssh -S <socket> -O exit`；
-7. 删除空的挂载点目录。
+6. `umount` 被拒（死挂载上返回 EPERM）时，改用 DiskArbitration 的 `DADiskUnmount(force)`，
+   由 `diskarbitrationd` 以特权卸载；该调用放在独立线程并带超时，且不得在其中调用会 `stat`
+   的 Foundation API（`URL(fileURLWithPath:)` 在死挂载上会永久阻塞）；
+7. `ssh -S <socket> -O exit`；
+8. 删除空的挂载点目录。
 
 注意：
 

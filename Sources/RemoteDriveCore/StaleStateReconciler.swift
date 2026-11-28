@@ -37,6 +37,7 @@ public enum StaleStateReconciler {
     ) -> Report {
         var report = Report()
         let states = (try? RunStateStore.loadAll()) ?? []
+        var unresolved: Set<String> = []
 
         for state in states {
             if let protected = protectSupervisorPID, state.supervisorPID == protected {
@@ -59,19 +60,29 @@ public enum StaleStateReconciler {
                 atPath: RemoteDrivePaths.askpassSocket(for: state.name).path
             )
 
+            var cleared = true
             if MountTable.isMounted(state.mountPoint) {
                 if unmountWithRetries(state.mountPoint, seconds: retrySeconds) {
                     report.unmounted.append(state.mountPoint)
                 } else {
+                    // Keep the state file: it is the only record that ties this
+                    // mount point to a connection, and the next launch must try
+                    // again instead of treating the mount as an orphan.
+                    cleared = false
+                    unresolved.insert(MountTable.standardizedPath(state.mountPoint))
                     report.failures.append(
                         "无法卸载残留挂载: \(state.mountPoint)（\(CleanupService.lastUnmountOutput)）"
                     )
                 }
             }
 
-            RunStateStore.remove(name: state.name)
-            CleanupService.removeMountPointIfEmpty(state.mountPoint)
-            report.removedStates.append(state.name)
+            if cleared {
+                RunStateStore.remove(name: state.name)
+                CleanupService.removeMountPointIfEmpty(state.mountPoint)
+                report.removedStates.append(state.name)
+            } else {
+                report.kept.append(state.name)
+            }
         }
 
         // Mounts under the volume that no state file claims are leftovers from
@@ -92,7 +103,10 @@ public enum StaleStateReconciler {
         let volume = MountTable.standardizedPath(RemoteDrivePaths.volumeRoot.path) + "/"
         for entry in MountTable.entries() {
             let path = MountTable.standardizedPath(entry.mountPoint)
-            guard path.hasPrefix(volume), !known.contains(path) else { continue }
+            guard path.hasPrefix(volume),
+                  !known.contains(path),
+                  !unresolved.contains(path)
+            else { continue }
             let owner = CleanupService.findSSHFSPID(mountPoint: entry.mountPoint)
             if let protected = protectSupervisorPID, let owner,
                CleanupService.parentPID(of: owner) == protected {
@@ -104,6 +118,12 @@ public enum StaleStateReconciler {
             if force, let owner {
                 _ = CleanupService.terminateSSHFS(pid: owner, wait: 3)
             }
+            // A FUSE-T helper that outlived its sshfs keeps the dead mount
+            // around, and `umount` on such a mount fails with EPERM. The
+            // helper's volume name is the mount point's last component.
+            CleanupService.terminateHelper(
+                volname: (path as NSString).lastPathComponent
+            )
             if unmountWithRetries(entry.mountPoint, seconds: retrySeconds) {
                 report.unmounted.append(entry.mountPoint)
             } else {
@@ -135,6 +155,60 @@ public enum StaleStateReconciler {
         }
 
         return report
+    }
+
+    /// Clears one leftover mount point without touching any other connection.
+    /// Used by the app when a connect fails with `staleMount`, so the user does
+    /// not have to run a cleanup command by hand.
+    ///
+    /// - Parameter protectSupervisorPID: pid of the calling app. Its own states,
+    ///   and states owned by another live app instance, are left alone.
+    /// - Returns: `true` when the mount point is free afterwards.
+    @discardableResult
+    public static func clearLeftoverMount(
+        _ mountPoint: String,
+        retrySeconds: TimeInterval = 20,
+        protectSupervisorPID: Int32? = nil
+    ) -> Bool {
+        let target = MountTable.standardizedPath(mountPoint)
+        var matched: [RunState] = []
+
+        for state in (try? RunStateStore.loadAll()) ?? [] {
+            guard MountTable.standardizedPath(state.mountPoint) == target else { continue }
+            if let supervisor = state.supervisorPID,
+               supervisor != protectSupervisorPID,
+               CleanupService.isProcessRunning(supervisor) {
+                // Another live instance still owns this mount (quit and
+                // relaunch overlapped); its teardown will handle it.
+                return !MountTable.isMounted(mountPoint)
+            }
+            matched.append(state)
+            if let pid = state.sshfsPID, CleanupService.isProcessRunning(pid) {
+                _ = CleanupService.terminateSSHFS(pid: pid, wait: 3)
+            }
+            CleanupService.terminateStaleMasters(socketPath: state.socketPath)
+            try? FileManager.default.removeItem(atPath: state.socketPath)
+            try? FileManager.default.removeItem(
+                atPath: RemoteDrivePaths.askpassSocket(for: state.name).path
+            )
+        }
+
+        if let pid = CleanupService.findSSHFSPID(mountPoint: mountPoint) {
+            _ = CleanupService.terminateSSHFS(pid: pid, wait: 3)
+        }
+        CleanupService.terminateHelper(
+            volname: (target as NSString).lastPathComponent
+        )
+
+        let cleared = !MountTable.isMounted(mountPoint)
+            || unmountWithRetries(mountPoint, seconds: retrySeconds)
+        if cleared {
+            for state in matched {
+                RunStateStore.remove(name: state.name)
+            }
+            CleanupService.removeMountPointIfEmpty(mountPoint)
+        }
+        return cleared
     }
 
     private static func unmountWithRetries(

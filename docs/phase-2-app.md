@@ -48,15 +48,17 @@ CLI 的 `mount` 已经改到同一个 `MountEngine` 上，两条路径不会再�
 | 菜单栏图标 + 菜单（连接列表、连接/断开、全部连接/断开、Finder、退出） | 已实现 |
 | 主窗口：连接列表、状态点、连接/断开/Finder/复制路径 | 已实现 |
 | 添加/编辑/删除连接（名称、host、端口、用户、路径、认证方式、只读、自启动连接） | 已实现 |
+| 直接使用 `~/.ssh/config` 的主机别名连接（HostName/User/Port/IdentityFile/ProxyJump/Include） | 已实现（见 §5.10） |
+| 远端路径默认 `~/`，支持 `~`、`~/…`（挂载前展开成远端 `$HOME`） | 已实现（见 §5.11） |
 | 主机密钥确认 sheet（指纹列表，变化时拒绝） | 已实现 |
 | 密码/口令提示 sheet + 保存（钥匙串或 0600 文件，见 §5.7） | 已实现 |
 | 首次启动环境检测（FUSE-T / sshfs / sparsebundle）+ 重新检测 | 已实现 |
 | 启动时 attach sparsebundle、自动连接 autoConnect 连接 | 已实现 |
 | 退出（菜单、SIGTERM、强退）时卸载全部 + detach 卷 | 已实现：应用 100 ms 内退出，清理交给独立 helper（见 §5.6） |
-| 崩溃后重启清理残留挂载/状态 | 已实现（`StaleStateReconciler`，CLI `cleanup` 与 `remotedrive-unmount` 同源） |
+| 崩溃后重启清理残留挂载/状态 | 已实现（`StaleStateReconciler`，CLI `cleanup` 与 `remotedrive-unmount` 同源）；连接遇到残留挂载时自动定点清理并重连，`umount` 被拒时改用 DiskArbitration（见 §5.12） |
 | 挂载进行中退出（例如密码 sheet 还没填） | 已实现：取消并清理，约 100 ms 退出 |
 | 退出后立刻重启 | 已实现：旧连接被清理，新实例的挂载受保护并自动重试 |
-| 单元测试（swift-testing） | 已实现，27 项（`swift test`） |
+| 单元测试（swift-testing） | 已实现，52 项（`swift test`） |
 | 登录项（SMAppService） | 已实现：设置 sheet 里的「登录时启动」开关，`register`/`unregister`、状态文案与 `requiresApproval` 引导（见 §5.9） |
 | 偏好设置窗口 | 部分实现：已有设置 sheet（目前只有登录项开关，入口是菜单「设置…」和主窗口齿轮按钮），没有全局偏好页 |
 | Finder Eject 协调 | 未实现（Phase 3） |
@@ -75,10 +77,16 @@ VM（macOS 26.6.2，解锁会话）中的自动化结果：
 | 删除连接（右键菜单） | 菜单项「删除」生效，列表与 `connections.json` 同时移除 |
 | Finder 浏览 | `/Volumes/RemoteDrive` 在 Finder 中打开，子目录 `loopback` 可浏览（1 项） |
 | CLI 回归 | `Scripts/vm-phase1-test.sh` 35 项全过 |
-| 单元测试 | `swift test` 27 项全过（Xcode 27.2 许可接受后可用） |
+| 单元测试 | `swift test` 52 项全过（Xcode 27.2 许可接受后可用） |
 | 密码存储（ad-hoc 构建） | 连接 passkey 时不再出现系统授权弹框；密码写入 `Application Support/RemoteDrive/secrets/*.secret`（0600），再次连接静默复用 |
 | 退出清理的 umount 路径 | 构造"sshfs 已死但挂载仍在"的场景，helper 用 `umount -f` 成功清理（见 §5.6） |
 | 登录项开关 | 打开「设置」→ 勾选「登录时启动」：勾选后状态变为 `enabled` 并显示「已启用…」；取消后回到 `notRegistered`（「未启用：登录后需要手动打开 RemoteDrive。」）；退出应用再启动，开关仍为开启，说明 BTM 已持久化 |
+| ssh config 别名（CLI） | VM 的 `~/.ssh/config` 加入 `Host rd-loopback`（HostName localhost、User macvm、IdentityFile ~/.ssh/loopback）后，`remotedrivectl mount --name cfgtest --ssh-config rd-loopback --path /Users/macvm` 1 秒内挂载成功，`ls` 可浏览；`unmount` 正常；`ssh-hosts` 列出 3 个别名及解析结果 |
+| ssh config 别名（未知主机密钥） | `Host rd-unknown`（HostName 127.0.0.1，key 未在 known_hosts 中）挂载失败并提示「首次连接 rd-unknown：请先在终端运行 ssh rd-unknown 确认主机密钥，然后重试。」 |
+| ssh config 别名（GUI） | 新建连接 → 连接方式选「使用 ~/.ssh/config」→「选择…」列出 `~/.ssh/config` 中的主机 → 选 `rd-loopback` 后显示解析结果「→ macvm@localhost」→ 添加后列表显示 `rd-loopback:/Users/macvm/Downloads`，点连接 1 秒内挂载；右键删除后列表与 `connections.json` 同步移除 |
+| 远端路径 `~/` | 新建连接的远端路径默认 `~/`；CLI `--path "~/"` 解析为 `/Users/macvm` 后挂载，`ls` 看到家目录内容；`--path "~/Downloads"` → `/Users/macvm/Downloads`；`--path "~bob/x"` 被拒绝并提示改用绝对路径或 `~/…` |
+| 只读挂载退出/重启（3 轮） | 同时挂载 loopback（读写）与 home.host（只读，`~/`）：每轮 SIGTERM 后 7 秒内子挂载全部消失、卷 detach（`unmount.log`: `states=home.host,loopback detached`），重启后两条 autoConnect 连接都自动连上，无 `staleMount` 报错（见 §5.12） |
+| GUI 新建 `~/` 别名连接 | 「添加连接」→ 名称 `tilde-test` → 连接方式「使用 ~/.ssh/config」→ SSH 主机 `rd-loopback`（显示「→ macvm@localhost」）→ 远端路径保持默认 `~/` → 添加后列表显示 `rd-loopback:~/`；点连接后 1 秒内挂载，`ls /Volumes/RemoteDrive/tilde-test` 列出远端家目录（Applications、Desktop、Documents…） |
 
 尚未自动化的部分：菜单栏状态项菜单（AX 里仍无名字，见 §5.4）、Finder「位置」侧边栏的
 视觉确认（macOS 26 的 Finder 窗口 AX 树不再暴露侧边栏，且 VM 的 ssh 会话没有屏幕录制权限，
@@ -159,13 +167,15 @@ stderr 会写进 `~/Library/Logs/RemoteDrive/unmount.log`，便于下次定位�
 2026-11-28 又碰到一次失败方向相反的情况：helper 记录
 `无法卸载孤儿挂载: /Volumes/RemoteDrive/loopback（umount 退出码 1 …）`，随后该挂载确实卡死
 （`ls` 永久阻塞，应用启动时也因 `staleMount` 放弃自动连接）。几分钟后从 ssh 会话执行
-`umount -f` 立刻成功（退出码 0），挂载随即消失。所以这类失败更像**时序**问题
-（应用刚退出、内核还没把挂载交还给会话），而不是权限被永久拒绝：helper 失败时会把挂载
-原样留下并记日志，后续（ssh、下次启动清理）仍可清掉；彻底消除还需要 Phase 3 的
-DiskArbitration/特权 helper 方案。
+`umount -f` 立刻成功（退出码 0），挂载随即消失。当天的真正根因是只读挂载的 helper
+从未被杀掉（见 §5.12）；对已经形成的死挂载，现在由 DiskArbitration 兜底卸载。
+
+同一天还观察到 helper **自己卡住**：进程一直不退出，`sample` 显示栈停在
+`CleanupService.forceUnmountAndWait` 内部（最可能是其中的 `MountTable.isMounted` →
+`getmntinfo` 被死挂载拖住，超时循环因此永远走不到）。这时 `kill -9` 掉 helper、再从 ssh
+`umount -f` 即可恢复。要根治，卸载路径里的挂载表查询也需要能超时/在独立线程里做。
 
 ### 5.7 ad-hoc 签名导致每次重建都弹钥匙串授权框
-
 现象：连接需要保存密码的连接时，系统弹出 SecurityAgent 授权框（"RemoteDrive 想要使用
 您存储在钥匙串中的机密信息"），需要输入登录密码。
 
@@ -221,19 +231,130 @@ SMAppService.mainApp.status           // .enabled / .notRegistered / .requiresAp
 注销/重启会停在登录窗口，需要人工输入密码——这一步留给人工：注销后重新登录，
 检查菜单栏出现 RemoteDrive 图标、`/Volumes/RemoteDrive` 已挂载且 `autoConnect` 连接已连上。
 
+### 5.10 用 `~/.ssh/config` 的主机名连接
 
+目标：已经在 `~/.ssh/config` 里配好（含 `ProxyJump`、`Include`、多份 `IdentityFile`）
+的主机，不再需要把 HostName/端口/用户/密钥抄一遍。
+
+**做法：别名原样作为 ssh/sshfs 的 destination，而不是把配置解析成字段再用。**
+
+- `Connection.sshConfigAlias` 有值时，`ssh`、`sshfs` 收到的都是 `rd-loopback`
+  （sshfs 里是 `rd-loopback:/path`），于是 OpenSSH 自己读取 config：`HostName`、
+  `User`、`Port`、`IdentityFile`、`IdentitiesOnly`、`ProxyJump`、`Include` 全部生效。
+  如果改成"解析后传 `-p/-l/-i user@host`"，`ProxyJump`/`ProxyCommand` 会失效，
+  跳板机场景直接连不上。
+- `ssh -G <alias>` 只用来**展示**解析结果和填充 `host/port/username`（列表、日志、
+  RunState 需要），不参与连接。
+- 认证方式新增 `.sshConfig`：不覆盖 `PreferredAuthentications`/`PubkeyAuthentication`，
+  由 config 决定；app 里仍会启动 askpass，所以 config 里用密码或带口令的私钥时，
+  口令框照常弹出。没有 askpass（CLI 未给 `--askpass-from-env`）时补
+  `BatchMode=yes`，避免 ssh 等待终端输入。
+
+**主机密钥**：别名连接不走应用自己的 `~/.remotedrive/known_hosts`，也不做
+`ssh-keyscan`（跳板机后面的主机本地扫不到），而是让 ssh 用用户自己的
+`~/.ssh/known_hosts` 校验（`StrictHostKeyChecking=yes`）。所以：
+
+- 首次连接前要先在终端 `ssh <alias>` 确认一次；
+- 密钥变化时 ssh 会拒绝，应用把日志里的
+  `Host key verification failed` / `REMOTE HOST IDENTIFICATION HAS CHANGED`
+  翻译成"首次连接请先在终端确认 / 密钥已变化（可能是中间人攻击）"。
+
+**顺带修掉的一个 bug**：`SSHMaster` 启动 ssh 时带了 `-E <log>`，此时 ssh 的错误输出
+写进日志文件而不是 stderr，原来的 `startFailed(result.combinedOutput)` 因此是空字符串
+（界面上只显示"SSH 连接失败:"）。现在失败时把日志尾部一起带上，错误信息才有内容——
+这也让上面两条主机密钥提示能真正匹配到字符串。
+
+**UI**：连接编辑器加了「连接方式」选择：手动填写 / 使用 ~/.ssh/config。选后者时
+只填别名（旁边「选择…」列出 config 里的具体主机，跳过 `*`/`?`/`!` 通配），下方实时显示
+`ssh -G` 的解析结果（例如 `→ macvm@localhost`、`· ProxyJump bastion`），并提示首次连接
+要在终端确认主机密钥。保存时把解析到的 host/port/username 一并写入，config 之后变化也不影响
+列表显示。
+
+**CLI**：`remotedrivectl mount --name N --ssh-config ALIAS --path P`（与 `--host/--user`
+互斥），`remotedrivectl ssh-hosts` 列出 config 里的别名和解析结果。
+
+**踩到的两个小坑**：
+
+1. 编辑器从"手动填写"切到 ssh config 模式时，「选择…」菜单一开始是灰的：
+   别名列表只在 `onAppear` 且已是别名连接时加载。现在切换模式时补加载。
+2. macOS 13 的 deployment target 下不能用两参数版 `onChange(of:initial:_:)`
+   （macOS 14+），用单参数版本。
+
+### 5.11 远端路径默认 `~/`，以及为什么必须自己展开 `~`
+
+新建连接的远端路径默认从 `/` 改成 `~/`：挂到远端根目录会把 `/etc`、`/System` 之类
+整个暴露在 Finder 里，而绝大多数连接只想访问自己的家目录。
+
+`~` 不能直接交给 ssh/sshfs：
+
+- **预检**用 `ssh <dest> "if [ ! -d '~/Downloads' ] …"`，路径被单引号包住，
+  远端 shell 不会展开 `~`，结果永远是"目录不存在"；
+- **sshfs** 通过 SFTP 把路径原样发给 sftp-server，SFTP 协议里也没有 `~` 展开。
+
+所以 `RemotePath.expand` 在 ControlMaster 建好之后用一次
+`ssh -S <socket> <dest> 'printf %s "$HOME"'` 取远端 home，再做替换：
+
+- `~`、`~/`、`~/Downloads` → `<home>`、`<home>`、`<home>/Downloads`；
+- `~bob/...` 明确拒绝（要另一次登录、另一个 home，不做猜测）；
+- 去掉多余的结尾 `/`，`/` 本身保持不变；
+- 展开后的绝对路径才交给预检、sshfs 和 RunState；`connections.json` 里仍保存用户写的
+  `~/…`，换机器/换用户后依然有效。
+
+`~` 展开失败（比如 `$HOME` 不合法）会作为普通连接错误显示，不会留下半挂载状态。
+
+
+
+### 5.12 只读挂载的 helper 从未被杀掉：死挂载 EPERM 的真正原因
+
+用户报告"新建 `~/` 连接报错，重启后 loopback 也报错"。日志里循环出现的
+`umount: unmount(/Volumes/RemoteDrive/xxx): Operation not permitted` 在 §5.6 里被当成
+时序问题，实际是一个确定性的匹配 bug：
+
+- 退出后 `mount` 仍显示 `fuse-t:/home.host`，但 sshfs 和 FUSE-T helper 都已不在。
+- 只读挂载的 helper 命令行是
+  `/usr/local/bin/<helper> --volname home.host -r --dontbrowse=true /Volumes/RemoteDrive/home.host`，
+  而 `CleanupService.findHelperPID` 匹配的是固定子串
+  `--volname <name> --dontbrowse=true` —— `-r` 夹在中间，**只读挂载永远匹配不到**。
+  于是退出时 helper 不会被停掉，FUSE-T 的死挂载留在内核里，之后任何 `umount` 都返回
+  EPERM。loopback 是读写挂载，所以之前只在 home.host（只读）上复现。
+
+修复与配套改动：
+
+1. `findHelperPID` 改为按 token 匹配：`--volname <name>` 后面必须是空白或行尾（顺带修掉
+   `home` 前缀匹配到 `home.host` 的问题），并抽出 `isHelperCommand` 单测覆盖 `-r` 形式。
+2. `umount` 仍被拒时兜底走 DiskArbitration（`DADiskUnmount` + `kDADiskUnmountOptionForce`）：
+   卸载由 `diskarbitrationd` 以特权执行，能清掉 helper 遗留的死挂载（当日 12:28:49 的
+   helper 日志：`unmounted=/Volumes/RemoteDrive/home.host,/Volumes/RemoteDrive/loopback detached`）。
+3. **DiskArbitration 路径里不能用任何会 stat 的 Foundation API**：`URL(fileURLWithPath:)`
+   内部 `lstat`，在死挂载上永久阻塞，曾经把应用启动任务卡死（所有连接停在"未连接"）。
+   改用 `CFURLCreateWithFileSystemPath`，并把整个 DA 调用放到独立线程 + 超时（同一个挂载点
+   只允许一个在途尝试，避免线程堆积）。
+4. 卸载失败时**保留 run state**：它是"挂载点 ↔ 连接"的唯一记录，下次启动应该继续按连接
+   重试，而不是当孤儿处理后再让挂载流程撞上 `staleMount`。
+5. `AppModel.start()` 顺序改为 `checkSetup → reconcile → autoConnect`：带死挂载的 reconcile
+   可能要十几秒，之前窗口会一直停在"正在检查环境…"。
+6. 连接失败于 `staleMount` 时只清理该挂载点（`StaleStateReconciler.clearLeftoverMount`，
+   20 秒重试窗口），成功后重连一次；仍失败就在状态里显示 `umount`/DiskArbitration 的具体
+   原因，并提示可用 `sudo umount -f <挂载点>`。
+
+复现验证（VM，同日）：连续 3 轮"退出 → 重启"，每轮退出后无子挂载、卷已 detach，
+重启后 loopback 与 home.host（只读、`~/`）都自动连上；GUI 新建 `~/` 别名连接并挂载到家目录。
 
 ## 6. 已知差距
 
 - **登录项**：已接 `SMAppService`（见 §5.9）；"登录后自动启动"这一条还需要人工注销验证。
 - **偏好设置**：设置 sheet 目前只有登录项开关，没有全局设置页。
+- **ssh config 别名**：主机密钥完全交给用户的 `~/.ssh/known_hosts`，别名连接不会出现应用内的
+  指纹确认 sheet；首次连接需要先在终端里接受一次。
 - **菜单栏明细**：菜单项只显示连接名和状态符号，没有逐连接的子菜单（断开/在 Finder 中显示）。
 - **首次启动窗口**：窗口总在启动时打开；尚未做"仅首次/环境不满足时打开"。
 - **Finder 侧边栏与菜单栏项的视觉验收**：见 §5.8，需要人工或屏幕录制权限。
-- **退出后立刻重启**：新实例会重试一次被旧实例占用的连接；如果 helper 清理还没完成，
-  第一次重试可能仍失败，需要再点一次「连接」。helper 若清理失败（见 §5.6 末尾），
-  挂载会成为死挂载，需要手动 `umount -f` 或重启。
-- **Finder Eject**：仍会报 Resource busy，Phase 3 用 DiskArbitration 接管。
+- **退出后立刻重启**：新实例会重试被旧实例占用的连接，连接遇到残留挂载会自动定点清理
+  （`clearLeftoverMount` + DiskArbitration，见 §5.12）；目前只重连一次，清理窗口 20 秒，
+  极端情况下仍需再点一次「连接」。
+- **Finder Eject**：在 Finder 里弹出 `RemoteDrive` 或某个子挂载仍会报 "couldn't be ejected
+  because the Finder is using it"（Finder 自己正浏览该卷）。现阶段请用应用里的「全部断开」
+  或直接退出应用；Phase 3 用 DiskArbitration 的 `DADiskEject` 接管 Finder 的弹出请求。
 
 ## 7. 复现
 

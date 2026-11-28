@@ -196,7 +196,7 @@ struct MainView: View {
                     name: "",
                     host: "",
                     username: NSUserName(),
-                    remotePath: "/",
+                    remotePath: "~/",
                     auth: .agent
                 ),
                 isNew: true

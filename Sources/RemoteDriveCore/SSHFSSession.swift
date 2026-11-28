@@ -6,6 +6,9 @@ public struct SSHFSSessionConfiguration: Sendable {
     public var host: String
     public var port: Int
     public var username: String
+    /// Host alias from `~/.ssh/config`; replaces `user@host` as the sshfs
+    /// destination so the config file supplies host, user, port and proxy.
+    public var sshConfigAlias: String?
     public var remotePath: String
     public var mountPoint: String
     public var controlPath: String
@@ -23,6 +26,7 @@ public struct SSHFSSessionConfiguration: Sendable {
         host: String,
         port: Int = 22,
         username: String,
+        sshConfigAlias: String? = nil,
         remotePath: String,
         mountPoint: String,
         controlPath: String,
@@ -39,6 +43,7 @@ public struct SSHFSSessionConfiguration: Sendable {
         self.host = host
         self.port = port
         self.username = username
+        self.sshConfigAlias = sshConfigAlias
         self.remotePath = remotePath
         self.mountPoint = mountPoint
         self.controlPath = controlPath
@@ -222,6 +227,10 @@ public final class SSHFSSession {
     /// never call `umount` here. Killing sshfs while the app is still alive
     /// makes FUSE-T drop the mount by itself within a few hundred milliseconds;
     /// once the app is gone the same mount can end up wedged.
+    ///
+    /// The FUSE-T helper is stopped explicitly: if it outlives sshfs it keeps
+    /// the dead mount around, and a mount whose server is gone refuses
+    /// `umount` with EPERM afterwards (see docs/phase-2-app.md §5.6).
     public func terminateForQuit(wait seconds: TimeInterval = 2) {
         if let process, process.isRunning {
             _ = CleanupService.terminateSSHFS(
@@ -232,6 +241,7 @@ public final class SSHFSSession {
                 process.waitUntilExit()
             }
         }
+        CleanupService.terminateHelper(volname: configuration.connectionName)
         _ = CleanupService.waitForUnmount(configuration.mountPoint, timeout: 2)
 
         try? logHandle?.close()
@@ -242,12 +252,17 @@ public final class SSHFSSession {
     // MARK: - Private
 
     private func arguments() -> [String] {
+        let usingConfig = configuration.sshConfigAlias != nil
         var arguments: [String] = ["-f"]
         arguments += ["-o", "ControlPath=\(configuration.controlPath)"]
         arguments += ["-o", "ControlMaster=no"]
         arguments += ["-o", "BatchMode=yes"]
         arguments += ["-o", "StrictHostKeyChecking=yes"]
-        arguments += ["-o", "UserKnownHostsFile=\(configuration.knownHostsPath)"]
+        // With an alias, ssh must read ~/.ssh/config and the user's own
+        // known_hosts: ProxyJump targets and identities live there.
+        if !usingConfig {
+            arguments += ["-o", "UserKnownHostsFile=\(configuration.knownHostsPath)"]
+        }
         arguments += ["-o", "nobrowse"]
         arguments += ["-o", "volname=\(configuration.connectionName)"]
         if configuration.reconnect {
@@ -261,9 +276,9 @@ public final class SSHFSSession {
         for option in configuration.extraOptions {
             arguments += ["-o", option]
         }
-        arguments.append(
-            "\(configuration.username)@\(configuration.host):\(configuration.remotePath)"
-        )
+        let destination = configuration.sshConfigAlias
+            ?? "\(configuration.username)@\(configuration.host)"
+        arguments.append("\(destination):\(configuration.remotePath)")
         arguments.append(configuration.mountPoint)
         return arguments
     }
