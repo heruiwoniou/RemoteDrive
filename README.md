@@ -30,11 +30,13 @@ Finder 侧边栏只出现 `RemoteDrive` 一个卷；每个连接是它下面的�
 见「设置」）、直接使用 `~/.ssh/config` 的主机别名（含 ProxyJump/Include）、退出与崩溃恢复清理都已实现，
 并在 VM 中完成自动化验收（启动自动挂载、添加/删除连接、退出清理、退出后立刻重启、登录项开关、ssh 别名连接）。
 新建连接的远端路径默认 `~/`（`~` 由应用通过 SSH 查询远端 `$HOME` 展开后再交给 sshfs）。
-退出时应用只做快速取消（约 100 ms），实际卸载/清理交给 `remotedrive-unmount` 独立进程完成。
+退出时应用只做快速取消（约 0.5 秒，每条连接短暂等待 sshfs 退出后即返回），实际卸载/清理
+交给 `remotedrive-unmount` 独立进程完成；
+`umount` 被拒（死挂载 EPERM）时改用 DiskArbitration 兜底，残留挂载会在下次连接时自动定点清理。
 
 ```bash
 swift build
-swift test                                       # 47 项 swift-testing 单元测试
+swift test                                       # 52 项 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
@@ -47,6 +49,7 @@ swift run remotedrivectl unmount dev
 
 详见：
 
+- [维护与更新指南](docs/maintenance.md)（日常命令、不变量、故障排查、依赖升级）
 - [Phase 0 验证报告](docs/phase-0-findings.md)
 - [Phase 1 Core/CLI 报告](docs/phase-1-cli.md)
 - [Phase 2 菜单栏应用](docs/phase-2-app.md)
@@ -68,7 +71,9 @@ swift run remotedrivectl unmount dev
 ## 仓库结构
 
 ```text
+CLAUDE.md                # 仓库约定：构建/验证命令、硬性约束
 docs/
+  maintenance.md         # 维护入口：命令、不变量、排查、升级
   phase-0-findings.md
   phase-1-cli.md
   phase-2-app.md
@@ -106,6 +111,8 @@ Scripts/
   改写到 `Application Support/RemoteDrive/secrets/*.secret`（0600）。原因见
   [phase-2-app.md §5.7](docs/phase-2-app.md)：ad-hoc 签名每次构建都变，钥匙串会反复要求授权。
 - Finder 的 Eject 在子挂载活动时会失败；MVP 提供「Disconnect All」，后续用 DiskArbitration 协调。
+- 连接建立后如果 sshfs 因网络/服务端断开而退出，应用不会自动重连，状态回到「未连接」，
+  需要手动点「连接」（Phase 3 的 supervisor 会接管，见 `docs/roadmap.md`）。
 - 登录项已接 `SMAppService`（「设置」里的开关）；「偏好设置」窗口尚未实现，设置只有一个 sheet。
   "登录后真的自动启动"需要在真机注销/重启验证。
 - `~/.ssh/config` 别名连接的主机密钥交给用户自己的 `~/.ssh/known_hosts`（首次连接需先在终端

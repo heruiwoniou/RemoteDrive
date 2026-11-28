@@ -111,7 +111,9 @@ Scripts/
 - [x] 密码存储（签名构建用钥匙串，ad-hoc 构建用 0600 文件）、askpass helper、首次启动环境检测
 - [x] 启动 attach + 自动连接；退出/SIGTERM 卸载全部并 detach（退出时交给 `remotedrive-unmount`）
 - [x] 崩溃后 `StaleStateReconciler` 清理残留挂载与状态
-- [x] XCTest / swift-testing（`swift test`，47 项）
+- [x] 残留挂载自动清理：连接遇到 `staleMount` 时定点清理该挂载点后重连；
+  `umount` 被拒时用 DiskArbitration 兜底（phase-2 §5.12）
+- [x] XCTest / swift-testing（`swift test`，52 项）
 - [x] 登录项（`SMAppService`，「设置」sheet 的开关）
 - [x] `~/.ssh/config` 主机别名连接（GUI 编辑器 + `remotedrivectl --ssh-config` / `ssh-hosts`）
 - [ ] 偏好设置窗口（设置 sheet 目前只有登录项）
@@ -143,12 +145,15 @@ Scripts/
   - `NSWorkspace.didWakeNotification`
   - master `-O check` 周期检查
   - 指数退避重连
+  - 监听 sshfs 进程退出并上报状态（目前 sshfs 退出后只是静默变成「未连接」，
+    用户需要手动点「连接」）
 - 多个连接并发挂载/卸载；串行化 sparsebundle detach。
 - 卷名冲突检测与用户提示。
 - 挂载点非空检测；重命名规则；Unicode/空格/长名称测试。
 - Eject 协调：
   - MVP：菜单 Disconnect All + 错误提示；
-  - 进阶：DiskArbitration dissenter，在父卷 unmount 前自动卸载子挂载。
+  - 进阶：DiskArbitration dissenter，在父卷 unmount 前自动卸载子挂载
+    （`DADiskUnmount` 目前只用于清理失败的 `umount`，见 phase-2 §5.12）。
 - 诊断：
   - `os.Logger` + 文件日志轮转
   - Copy Diagnostics（版本、FUSE-T 版本、mount table、最近日志，脱敏）

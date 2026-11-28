@@ -144,6 +144,18 @@ if options.delay > 0 {
     Thread.sleep(forTimeInterval: options.delay)
 }
 
+// Safety net: some kernel calls on a dead FUSE mount cannot be bounded from
+// inside (a stuck `readdir` or `hdiutil` used to leave this helper running for
+// minutes). Never outlive the job: log it and exit so the next launch and the
+// user see a clear failure instead of a zombie process.
+let watchdog = Thread {
+    Thread.sleep(forTimeInterval: 180)
+    HelperLog.write("watchdog: still running after 180s, exiting")
+    _exit(1)
+}
+watchdog.stackSize = 128 * 1024
+watchdog.start()
+
 // A relaunch can beat the helper: the new instance then owns the volume. Tear
 // down what the old instance left behind, but never touch the new instance's
 // mounts and never detach its volume.

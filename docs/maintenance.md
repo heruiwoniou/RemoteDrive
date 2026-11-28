@@ -1,0 +1,135 @@
+# 维护与更新
+
+面向后续维护者的操作手册：怎么构建、怎么验证、哪些不变量不能破坏、出问题先看哪里。
+分阶段的设计与踩坑记录在 [phase-0](phase-0-findings.md) / [phase-1](phase-1-cli.md) /
+[phase-2](phase-2-app.md) 里；本文只保留"今天要动手时"需要的信息。
+
+## 1. 常用命令
+
+```bash
+swift build                     # 全部目标（Core、CLI、App、askpass、unmount helper）
+swift test                      # swift-testing 单元测试（当前 52 项）
+
+Scripts/build-app.sh            # 组装 build/RemoteDrive.app（ad-hoc 签名）
+Scripts/install-vm-app.sh       # 构建并安装到测试 VM，~ /Applications/RemoteDrive.app
+Scripts/deploy-vm.sh            # 构建并把 CLI + 两个 helper 装到 VM 的 ~/bin
+
+swift run remotedrivectl doctor
+swift run remotedrivectl mount --name dev --ssh-config dev --path ~/
+swift run remotedrivectl unmount dev
+swift run remotedrivectl ssh-hosts
+```
+
+VM（`macvm.host`，macOS 26 + FUSE-T 1.2.9 + sshfs 1.0.2）：
+
+```bash
+ssh macvm.host 'open ~/Applications/RemoteDrive.app'                 # 启动应用
+ssh macvm.host 'pkill -TERM -f "RemoteDrive.app/Contents/MacOS/RemoteDrive"'  # 走正常退出清理
+scp -q Scripts/vm-quit-test.sh macvm.host:bin/ && ssh macvm.host '~/bin/vm-quit-test.sh 3'
+ssh macvm.host '~/bin/remotedrive-unmount --all --detach'            # 应用未运行时的修复
+```
+
+GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需要真实键盘输入时加
+`--headed`；`set-value` 对 SwiftUI 的 TextField 不一定提交绑定，改完要用真实输入验证。
+
+## 2. 每次改动后的最低验证
+
+1. `swift build` + `swift test`。
+2. `Scripts/install-vm-app.sh`，启动应用，确认 autoConnect 连接都变成「已连接」。
+3. 至少一轮「退出 → 重启」：退出后 `/Volumes/RemoteDrive/` 下无残留子挂载、卷已 detach，
+   重启后全部自动连上（`Scripts/vm-quit-test.sh` 覆盖这一条，它会先数出 `connections.json`
+   里 autoConnect 的连接数，等**全部**子挂载出现后才退出）。
+4. 碰了挂载/清理/helper 相关代码时，**必须**再用一个只读连接跑一遍：只读挂载的 helper
+   命令行带 `-r`，历史上就是因为匹配不到它而留下死挂载（见 phase-2 §5.12）。VM 里保留
+   `home.host`（只读、autoConnect）就是为这条回归。
+5. 碰了 CLI 参数或核心挂载流程时，跑 `Scripts/vm-phase1-test.sh`（35 项集成测试）。
+
+## 3. 不变量（改动时不要破坏）
+
+**退出清理**
+
+- 应用内退出只做两件事：杀掉 sshfs、停掉对应 FUSE-T helper；**不要在应用里 `umount`**，
+  真正的卸载/卷 detach 交给 `remotedrive-unmount`（同 session、不 `SETSID`，见 phase-2 §5.6）。
+- 卸载失败时**保留 run state**：它把挂载点和连接关联起来，下次启动才能按连接重试，
+  而不是把挂载当孤儿。
+- 只有"挂载点已不在挂载表里"才删除挂载点目录、清 run state。
+- force 清扫 master 之后要删掉 run 目录里的 `*.sock`：退出可能发生在"master 已起、
+  state 未写"的窗口里，socket 会留到下次启动。该清扫只在没有更新实例运行时执行。
+
+**死挂载**
+
+- 死挂载上的任何文件系统调用都可能永久阻塞。判断"有没有挂载"只用 `MountTable`
+  （`getmntinfo`），不要用 `FileManager.fileExists`、`contentsOfDirectory`、
+  `URL(fileURLWithPath:)`、`URL.standardizedFileURL`——它们会 `stat`。
+- 删除空的挂载点目录用 `rmdir(2)`（`CleanupService.removeMountPointIfEmpty`）：
+  它不读目录，非空时返回 `ENOTEMPTY`。用 `FileManager` 枚举会在死挂载上卡死 helper。
+- 需要给系统传路径时用 `CFURLCreateWithFileSystemPath`（DiskArbitration 路径就是这么做的）。
+- `umount -f` 被拒（EPERM）时走 `DiskArbitrationUnmount`（`DADiskUnmount` + force）。
+  它必须在独立线程执行、带超时，并且同一个挂载点只允许一个在途尝试。
+- 内核里不可中断的调用无法从进程内部限时，所以 `remotedrive-unmount` 带 180 秒看门狗：
+  超时记日志并 `_exit(1)`，不留僵尸 helper。
+
+**FUSE-T helper 识别**
+
+- 只读挂载的命令行是 `<helper> --volname <name> -r --dontbrowse=true <mountpoint>`，
+  所以 `CleanupService.findHelperPID` 用 token 匹配 `--volname <name>`，
+  不要求后面紧跟 `--dontbrowse`。改这里之前先看 `Tests/RemoteDriveCoreTests/CleanupServiceTests.swift`。
+- 诊断命令：`ps -axo pid,command | grep -- "--dontbrowse=true"`。
+
+**SSH 层**
+
+- `~/.ssh/config` 别名模式下，别名原样作为 ssh/sshfs 的 destination，
+  不要再传 `-p` / `UserKnownHostsFile`，否则会覆盖 HostName/Port/ProxyJump。
+- 远端路径 `~` 由已认证的 ControlMaster 执行 `printf '%s' "$HOME"` 展开
+  （sftp-server 和带引号的预检命令都不展开 `~`）；`~user` 直接拒绝。
+- 运行时路径（ControlPath、known_hosts、socket）不能含空格，FUSE/OpenSSH 的选项解析会断。
+- askpass 通过 `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE=force` / `DISPLAY` /
+  `REMOTEDRIVE_ASKPASS_*` 几个变量接到 ssh（其余环境变量照常继承）；ssh 用 `getpwuid`
+  找家目录，不依赖 `HOME`。
+- GUI 应用从 launchd 启动时**没有 `SSH_AUTH_SOCK`**，`.agent` 认证在应用里不可用，
+  需要密码/口令走 askpass。
+
+**启动顺序**
+
+- `checkSetup → reconcile → autoConnect`。反过来会让窗口卡在"正在检查环境…"（reconcile
+  遇到死挂载可能要十几秒）。
+
+## 4. 故障排查
+
+| 症状 | 先看 | 处理 |
+|---|---|---|
+| 状态显示「残留挂载无法自动清理：…」 | 状态里的 `umount`/`DiskArbitration` 详情、`~/Library/Logs/RemoteDrive/unmount.log`、`mount \| grep RemoteDrive/` | 应用会自动清理 20 秒；仍失败则 `sudo umount -f <挂载点>`，再点「连接」。若反复出现，按 §3「FUSE-T helper 识别」检查 helper 是否残留 |
+| 子挂载卡死（`ls` 不返回） | `mount` 里还有 `fuse-t:/<name>`，但 `ps` 里没有 sshfs/helper | 从另一个会话 `umount -f`（通常成功）；再不行 `~/bin/remotedrive-unmount --all --detach` |
+| `remotedrive-unmount` 一直不退出 | `sample <pid> 1`，看是否停在 `readdir`/`hdiutil`/`getmntinfo`；`tail ~/Library/Logs/RemoteDrive/unmount.log` | 180 秒看门狗会自己退出并记日志；期间可以先 `kill -9`，再从 ssh `umount -f` |
+| 应用一直停在「正在检查环境…」 | `sample <pid> 1`，看启动任务栈是否停在 `lstat`/`stat` | 死挂载上做了 stat：清掉挂载后重启应用；并按 §3 修正调用点 |
+| 连接报 `SSH 连接失败:` 后面只有 debug1 头几行 | `~/Library/Logs/RemoteDrive/<name>-master.log` 末尾 | 常见是认证没走通（agent 不可用、key 口令未输入、known_hosts 未接受）；`ssh <alias>` 在终端验证 |
+| 重启后连接没自动连 | `~/.remotedrive/run/app.pid`、`connections.json` 的 `autoConnect`、登录项状态 | 手动点「连接」；确认 helper 没有把新实例的挂载当成残留（`app.pid` 保护） |
+| Finder 弹出 `RemoteDrive` 报 "Finder is using it" | — | 已知限制：用应用里的「全部断开」或退出应用；Phase 3 用 `DADiskEject` 接管 |
+| 保存密码时弹系统钥匙串授权 | 构建方式 | ad-hoc 构建改用 `Application Support/RemoteDrive/secrets/*.secret`，见 phase-2 §5.7 |
+| 登录项显示 `notFound` | `SMAppService` 状态 | 先在「系统设置 → 通用 → 登录项」确认；`notFound` 常见于开发构建，见 phase-2 §5.9 |
+| 重建后应用/CLI 一执行就被 SIGKILL（exit 137） | 是否覆盖了正在运行的二进制 | 用 `Scripts/deploy-vm.sh` / `install-vm-app.sh` 的"拷贝成临时名再 rename"方式 |
+
+## 5. 依赖升级（FUSE-T / sshfs / macOS）
+
+1. 记录新版本号（`mount` 输出里的 `fuse-t:`、`sshfs --version`），更新 README 与
+   phase-2 的验证记录。
+2. 在 VM 里装新版本后，先跑 `Scripts/vm-phase1-test.sh`，再跑 `Scripts/vm-quit-test.sh 3`。
+3. 用 `ps -axo pid,command | grep -- "--dontbrowse=true"` 确认 helper 的命令行形状没变
+   （`--volname`、`--dontbrowse`、只读时的 `-r` 位置）。变了就同步 `CleanupService`。
+4. 升级 macOS 后重点回归：Finder「位置」、`-o nobrowse`、`SMAppService` 登录项、
+   DiskArbitration 卸载。
+
+## 6. 文档地图
+
+| 文件 | 内容 |
+|---|---|
+| `README.md` | 项目简介、当前状态、构建入口、已知限制 |
+| `docs/architecture.md` | 组件划分、数据流、清理顺序等设计约束 |
+| `docs/phase-0-findings.md` | FUSE-T/sparsebundle 的可行性结论与早期坑 |
+| `docs/phase-1-cli.md` | Core/CLI 的实现与集成测试记录 |
+| `docs/phase-2-app.md` | 应用形态、功能状态、验证记录、踩坑（§5.x 是主要参考） |
+| `docs/roadmap.md` | 分阶段计划与剩余工作 |
+| `docs/maintenance.md` | 本文：日常维护与排查 |
+
+改行为时同步更新对应文档：功能状态改 `phase-2-app.md` §3/§4，新坑加 §5.x，
+不变量或流程改动更新本文 §3。

@@ -54,7 +54,7 @@ CLI 的 `mount` 已经改到同一个 `MountEngine` 上，两条路径不会再�
 | 密码/口令提示 sheet + 保存（钥匙串或 0600 文件，见 §5.7） | 已实现 |
 | 首次启动环境检测（FUSE-T / sshfs / sparsebundle）+ 重新检测 | 已实现 |
 | 启动时 attach sparsebundle、自动连接 autoConnect 连接 | 已实现 |
-| 退出（菜单、SIGTERM、强退）时卸载全部 + detach 卷 | 已实现：应用 100 ms 内退出，清理交给独立 helper（见 §5.6） |
+| 退出（菜单、SIGTERM、强退）时卸载全部 + detach 卷 | 已实现：应用约 0.5 秒退出（两条连接各等 sshfs/helper 收尾），清理交给独立 helper（见 §5.6） |
 | 崩溃后重启清理残留挂载/状态 | 已实现（`StaleStateReconciler`，CLI `cleanup` 与 `remotedrive-unmount` 同源）；连接遇到残留挂载时自动定点清理并重连，`umount` 被拒时改用 DiskArbitration（见 §5.12） |
 | 挂载进行中退出（例如密码 sheet 还没填） | 已实现：取消并清理，约 100 ms 退出 |
 | 退出后立刻重启 | 已实现：旧连接被清理，新实例的挂载受保护并自动重试 |
@@ -85,7 +85,7 @@ VM（macOS 26.6.2，解锁会话）中的自动化结果：
 | ssh config 别名（未知主机密钥） | `Host rd-unknown`（HostName 127.0.0.1，key 未在 known_hosts 中）挂载失败并提示「首次连接 rd-unknown：请先在终端运行 ssh rd-unknown 确认主机密钥，然后重试。」 |
 | ssh config 别名（GUI） | 新建连接 → 连接方式选「使用 ~/.ssh/config」→「选择…」列出 `~/.ssh/config` 中的主机 → 选 `rd-loopback` 后显示解析结果「→ macvm@localhost」→ 添加后列表显示 `rd-loopback:/Users/macvm/Downloads`，点连接 1 秒内挂载；右键删除后列表与 `connections.json` 同步移除 |
 | 远端路径 `~/` | 新建连接的远端路径默认 `~/`；CLI `--path "~/"` 解析为 `/Users/macvm` 后挂载，`ls` 看到家目录内容；`--path "~/Downloads"` → `/Users/macvm/Downloads`；`--path "~bob/x"` 被拒绝并提示改用绝对路径或 `~/…` |
-| 只读挂载退出/重启（3 轮） | 同时挂载 loopback（读写）与 home.host（只读，`~/`）：每轮 SIGTERM 后 7 秒内子挂载全部消失、卷 detach（`unmount.log`: `states=home.host,loopback detached`），重启后两条 autoConnect 连接都自动连上，无 `staleMount` 报错（见 §5.12） |
+| 只读挂载退出/重启（3 轮） | 同时挂载 loopback（读写）与 home.host（只读，`~/`）：`Scripts/vm-quit-test.sh 3` 全过 —— 等两条子挂载都出现后 SIGTERM，应用 ~0.5 秒退出，子挂载全部消失、卷 detach、run 目录清空、无 helper 残留；重启后两条 autoConnect 连接都自动连上，无 `staleMount` 报错（见 §5.12） |
 | GUI 新建 `~/` 别名连接 | 「添加连接」→ 名称 `tilde-test` → 连接方式「使用 ~/.ssh/config」→ SSH 主机 `rd-loopback`（显示「→ macvm@localhost」）→ 远端路径保持默认 `~/` → 添加后列表显示 `rd-loopback:~/`；点连接后 1 秒内挂载，`ls /Volumes/RemoteDrive/tilde-test` 列出远端家目录（Applications、Desktop、Documents…） |
 
 尚未自动化的部分：菜单栏状态项菜单（AX 里仍无名字，见 §5.4）、Finder「位置」侧边栏的
@@ -173,7 +173,9 @@ stderr 会写进 `~/Library/Logs/RemoteDrive/unmount.log`，便于下次定位�
 同一天还观察到 helper **自己卡住**：进程一直不退出，`sample` 显示栈停在
 `CleanupService.forceUnmountAndWait` 内部（最可能是其中的 `MountTable.isMounted` →
 `getmntinfo` 被死挂载拖住，超时循环因此永远走不到）。这时 `kill -9` 掉 helper、再从 ssh
-`umount -f` 即可恢复。要根治，卸载路径里的挂载表查询也需要能超时/在独立线程里做。
+`umount -f` 即可恢复。后来复现到更具体的一处：栈停在
+`StaleStateReconciler.reconcile → CleanupService.removeMountPointIfEmpty`，是里面的
+`readdir` 在死挂载上阻塞。该函数已改为 `rmdir(2)`，helper 也加了 180 秒看门狗（§5.12 第 7、9 条）。
 
 ### 5.7 ad-hoc 签名导致每次重建都弹钥匙串授权框
 现象：连接需要保存密码的连接时，系统弹出 SecurityAgent 授权框（"RemoteDrive 想要使用
@@ -337,8 +339,26 @@ SMAppService.mainApp.status           // .enabled / .notRegistered / .requiresAp
    20 秒重试窗口），成功后重连一次；仍失败就在状态里显示 `umount`/DiskArbitration 的具体
    原因，并提示可用 `sudo umount -f <挂载点>`。
 
-复现验证（VM，同日）：连续 3 轮"退出 → 重启"，每轮退出后无子挂载、卷已 detach，
-重启后 loopback 与 home.host（只读、`~/`）都自动连上；GUI 新建 `~/` 别名连接并挂载到家目录。
+验证过程中又暴露了三处会让清理进程"卡住"或"留下半截状态"的地方，一并修掉：
+
+7. `removeMountPointIfEmpty` 原来用 `FileManager.contentsOfDirectory` 判断目录是否为空：
+   在死挂载上 `readdir` 会永久阻塞，helper 因此挂死（`sample` 栈停在
+   `StaleStateReconciler.reconcile → CleanupService.removeMountPointIfEmpty`）。改用
+   `rmdir(2)`：不读目录，非空时返回 `ENOTEMPTY`，残留的 `.DS_Store` 目录留着无害。
+8. 退出时的 master 清扫只杀进程、不删 socket：如果退出恰好发生在某条连接"master 已起、
+   state 还没写"的窗口里，run 目录会留下 `*.sock`，下次启动的清理检查会报残留。现在
+   force 清扫后一并删除 run 目录里的 `*.sock`（只在没有更新实例运行时做）。
+9. `remotedrive-unmount` 加了 180 秒看门狗：内核里不可中断的调用（死挂载上的
+   `readdir`、卡住的 `hdiutil detach`）无法从进程内部限时，超时就记日志并 `_exit(1)`，
+   避免留下僵尸 helper。
+
+`Scripts/vm-quit-test.sh` 也相应加强：先从 `connections.json` 数出 autoConnect 连接数，
+等**全部**子挂载出现再退出（以前只要出现一个就退，可能在第二条连接挂载中途打断它），
+并用 `pgrep -f -- "--dontbrowse=true"` 检查是否有 helper 残留（只读挂载正是靠这个特征漏掉的）。
+
+复现验证（VM，同日）：连续 3 轮"退出 → 重启"，每轮退出后无子挂载、卷已 detach、
+run 目录为空、无残留进程，应用 ~0.5 秒退出；重启后 loopback 与 home.host（只读、`~/`）
+都自动连上；GUI 新建 `~/` 别名连接并挂载到家目录。
 
 ## 6. 已知差距
 

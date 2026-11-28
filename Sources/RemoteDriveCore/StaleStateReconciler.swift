@@ -143,6 +143,10 @@ public enum StaleStateReconciler {
             if removedMasters > 0 {
                 report.masterSweeps = removedMasters
             }
+            // Their sockets are dead now. A quit in the middle of a mount can
+            // leave one behind, and the next launch would otherwise report a
+            // leftover socket in the run directory.
+            removeStaleSockets()
         }
 
         if detachVolume {
@@ -209,6 +213,23 @@ public enum StaleStateReconciler {
             CleanupService.removeMountPointIfEmpty(mountPoint)
         }
         return cleared
+    }
+
+    /// Removes `.sock` files (ControlMaster and askpass sockets) left in the run
+    /// directory. Only safe when no newer app instance is running, because its
+    /// live sockets live there too.
+    private static func removeStaleSockets() {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(
+            atPath: RemoteDrivePaths.runDirectory.path
+        ) else { return }
+        for name in names where name.hasSuffix(".sock") {
+            try? fm.removeItem(
+                atPath: RemoteDrivePaths.runDirectory
+                    .appendingPathComponent(name)
+                    .path
+            )
+        }
     }
 
     private static func unmountWithRetries(

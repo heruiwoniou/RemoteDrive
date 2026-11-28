@@ -293,13 +293,11 @@ public enum CleanupService {
 
     public static func removeMountPointIfEmpty(_ mountPoint: String) {
         guard !MountTable.isMounted(mountPoint) else { return }
-        let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(atPath: mountPoint) else {
-            return
-        }
-        let meaningful = contents.filter { $0 != ".DS_Store" }
-        guard meaningful.isEmpty else { return }
-        try? fm.removeItem(atPath: mountPoint)
+        // `rmdir(2)` reports ENOTEMPTY without reading the directory. Listing a
+        // dead FUSE mount with FileManager blocks forever, which used to hang
+        // the teardown helper (a leftover `.DS_Store` can keep the directory;
+        // that is harmless, the directory is reused on the next mount).
+        rmdir(mountPoint)
     }
 
     public static func waitForUnmount(
