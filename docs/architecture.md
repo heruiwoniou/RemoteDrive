@@ -42,6 +42,7 @@ RemoteDrive.app (menu bar + main window)
 │   ├── ConnectionListView / ConnectionEditor (SwiftUI)
 │   ├── PreferencesView / PreferencesModel (设置窗口：通用 / 新建连接 / 高级)
 │   ├── Supervisor (ReachabilityMonitor：NWPathMonitor + 唤醒通知)
+│   ├── VolumeEjectCoordinator (DiskArbitration approval：Finder 弹出协调)
 │   ├── SetupWizard (FUSE-T/sshfs 检测与安装引导)
 │   └── HostKeySheet / DiagnosticsView
 ├── Core (RemoteDriveCore)
@@ -55,6 +56,7 @@ RemoteDrive.app (menu bar + main window)
 │   ├── SSHFSSession             // sshfs -f + ControlPath
 │   ├── ConnectionSupervisor     // 状态机、超时、重连
 │   ├── ReconnectPolicy          // 退避表：2/4/8/16/32/60 秒，最多 6 次
+│   ├── VolumeEjectPolicy        // 弹出 approval 的判定与文案
 │   ├── CleanupService           // SIGTERM / umount -f / helper 清理
 │   ├── DiskArbitrationUnmount   // umount 被拒时的 DADiskUnmount 兜底（独立线程 + 超时）
 │   └── Diagnostics              // os.Logger + 文件日志
@@ -368,9 +370,10 @@ app → helper:  status (1) | secretLen (4, BE) | secretUTF8
 ### 5.3 Eject 行为
 
 - 子挂载活动时，Finder 的 Eject 会失败（Resource busy）；
-- MVP：菜单提供「Disconnect All」，并在错误提示中说明；
-- Phase 3：注册 DiskArbitration dissenter/回调，在父卷 unmount 前自动卸载所有子挂载，然后再允许 detach；
-- 应用退出时总是先卸载子挂载，再 detach 父卷。
+- 已实现（phase-2 §5.15）：`VolumeEjectCoordinator` 注册 DiskArbitration 的
+  unmount/eject approval。父卷还有子挂载时返回中文 dissenter，并让应用自动「全部断开」；
+  用户第二次弹出时子挂载已清空，approval 通过，卷正常卸载/弹出；
+- 应用退出时总是先卸载子挂载，再 detach 父卷（coordinator 在 helper 启动前停用）。
 
 ### 5.4 挂载点目录
 

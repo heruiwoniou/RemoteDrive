@@ -99,6 +99,7 @@ final class AppModel: ObservableObject {
     private var masterDeadTicks: [UUID: Int] = [:]
     private var healthTask: Task<Void, Never>?
     private let reachability = ReachabilityMonitor()
+    private let ejectCoordinator = VolumeEjectCoordinator()
     private var lastRestore = Date.distantPast
 
     private init() {}
@@ -120,6 +121,13 @@ final class AppModel: ObservableObject {
             self?.handleReachable()
         }
         reachability.start()
+        // Ejecting the volume from the Finder cannot work while sshfs
+        // sub-mounts are inside it. Deny the request with an explanation and
+        // drop every connection, so the next attempt goes through.
+        ejectCoordinator.onEjectRequested = { [weak self] in
+            self?.handleEjectRequest()
+        }
+        ejectCoordinator.start()
         startHealthLoop()
 
         Task.detached { [weak self] in
@@ -188,6 +196,9 @@ final class AppModel: ObservableObject {
             }
             retries.removeAll()
             desired.removeAll()
+            // Stop answering eject approvals first: the helper's own detach
+            // must not be denied while the last sub-mounts are going away.
+            ejectCoordinator.stop()
             for engine in engines.values {
                 engine.prepareForQuit()
             }
@@ -511,6 +522,15 @@ final class AppModel: ObservableObject {
     /// seeing it, and a ControlMaster can die while sshfs keeps a mount whose
     /// next access would hang. Both are rebuilt through the reconnect path.
     private func runHealthCheck() async {
+        // The user can eject the volume from the Finder once nothing is
+        // mounted inside it; keep the setup status honest without asking
+        // DiskArbitration (its description callbacks share the queue with
+        // eject approvals and can deadlock an unmount).
+        let volumeAttached = MountTable.isMounted(RemoteDrivePaths.volumeRoot.path)
+        if setup.volumeReady != volumeAttached {
+            setup.volumeReady = volumeAttached
+        }
+
         for (id, engine) in engines {
             guard let connection = connections.first(where: { $0.id == id }),
                   status(for: connection).isMounted
@@ -610,6 +630,15 @@ final class AppModel: ObservableObject {
         for connection in connections {
             disconnect(connection)
         }
+    }
+
+    /// DiskArbitration denied an eject request because sub-mounts are still
+    /// present and told the user why. Drop every connection so the next eject
+    /// attempt succeeds.
+    private func handleEjectRequest() {
+        Self.log.notice("eject requested: disconnecting all connections")
+        lastError = "已按弹出请求断开全部连接，请几秒后再次弹出 RemoteDrive。"
+        disconnectAll()
     }
 
     func revealVolume() {

@@ -22,6 +22,13 @@ public final class SparsebundleManager {
     public let imageURL: URL
     public let volumeURL: URL
 
+    /// Serializes attach/detach between connections. Every engine mounts on
+    /// its own background queue, so without this two connections that both
+    /// find the volume detached run `hdiutil attach` at the same time; the
+    /// loser then fails with "no mountable file systems" and stays unmounted.
+    /// Recursive because `ensureAttached` calls `attach`.
+    private static let volumeLock = NSRecursiveLock()
+
     public init(
         imageURL: URL = RemoteDrivePaths.sparsebundle,
         volumeURL: URL = RemoteDrivePaths.volumeRoot
@@ -62,6 +69,8 @@ public final class SparsebundleManager {
     }
 
     public func attach() throws {
+        Self.volumeLock.lock()
+        defer { Self.volumeLock.unlock() }
         if isAttached() {
             return
         }
@@ -111,6 +120,8 @@ public final class SparsebundleManager {
     }
 
     public func ensureAttached() throws {
+        Self.volumeLock.lock()
+        defer { Self.volumeLock.unlock() }
         try createIfNeeded()
         if !isAttached() {
             try attach()
@@ -118,6 +129,8 @@ public final class SparsebundleManager {
     }
 
     public func detach(force: Bool = false) throws {
+        Self.volumeLock.lock()
+        defer { Self.volumeLock.unlock() }
         guard isAttached() else { return }
         var arguments = ["detach", volumeURL.path]
         if force {

@@ -33,13 +33,14 @@ Finder 侧边栏只出现 `RemoteDrive` 一个卷；每个连接是它下面的�
 新建连接的远端路径默认 `~/`（`~` 由应用通过 SSH 查询远端 `$HOME` 展开后再交给 sshfs）。
 断线/唤醒 supervisor 会在 sshfs 退出、ControlMaster 死亡、网络恢复或睡眠唤醒后按
 指数退避（2–60 秒，最多 6 次）自动重连；手动断开的连接不会自动恢复。
+Finder 里弹出 `RemoteDrive` 时会先提示还有连接并自动全部断开，再次弹出即可成功。
 退出时应用只做快速取消（约 0.5 秒，每条连接短暂等待 sshfs 退出后即返回），实际卸载/清理
 交给 `remotedrive-unmount` 独立进程完成；
 `umount` 被拒（死挂载 EPERM）时改用 DiskArbitration 兜底，残留挂载会在下次连接时自动定点清理。
 
 ```bash
 swift build
-swift test                                       # 62 项 swift-testing 单元测试
+swift test                                       # 68 项 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

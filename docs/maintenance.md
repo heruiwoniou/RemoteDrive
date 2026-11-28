@@ -8,7 +8,7 @@
 
 ```bash
 swift build                     # 全部目标（Core、CLI、App、askpass、unmount helper）
-swift test                      # swift-testing 单元测试（当前 62 项）
+swift test                      # swift-testing 单元测试（当前 68 项）
 
 Scripts/build-app.sh            # 组装 build/RemoteDrive.app（ad-hoc 签名）
 Scripts/install-vm-app.sh       # 构建并安装到测试 VM，~ /Applications/RemoteDrive.app
@@ -50,6 +50,10 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
 7. 碰了断线/唤醒 supervisor 时：`kill -TERM` 一个 sshfs，确认状态出现断开原因、残留挂载被
    清理并在 ~20 秒内重挂；`kill` 一个 ControlMaster，确认约两拍（60 秒）后整条会话重建；
    再从菜单栏手动断开一次，确认 30 秒内没有自动重连；最后跑 `Scripts/vm-quit-test.sh 3`。
+8. 碰了弹出协调时：有连接时 `diskutil unmount /Volumes/RemoteDrive` 应返回中文 dissenter
+   并自动断开全部连接；子挂载清空后再执行一次应成功（`diskutil eject` 则整盘弹出）。
+   随后从菜单「全部连接」确认能重新 attach 并挂载，最后跑 `Scripts/vm-quit-test.sh 3`
+   （helper 的 detach 不能被自己的 approval 拦住）。
 
 ## 3. 不变量（改动时不要破坏）
 
@@ -115,6 +119,20 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
 - 重试遇到 `.staleMount` 必须先 `recoverStaleMount`（20 秒清理窗口）再重连，不能在
   `retrying` 时跳过——否则 6 次重试全部撞在残留挂载上，还会留下死挂载。
 
+**弹出协调（DiskArbitration approval）**（phase-2 §5.15）
+
+- approval 回调运行在 coordinator 自己的串行队列上。**不要**在同一个 session 上再注册会
+  反过来查询 diskarbitrationd 的回调（例如 description-changed + `DADiskCopyDescription`）：
+  diskarbitrationd 等 approval 回复时，回调队列却在等它，`diskutil unmount` 永久挂起。
+  卷是否还挂着用 `MountTable` 在健康检查里轮询。
+- `shutdown()` 必须在启动 `remotedrive-unmount` 之前调用 `ejectCoordinator.stop()`（只置
+  inactive，不注销回调），否则 helper 的 `hdiutil detach` 会被本应用的 dissenter 拒绝。
+- approval 里只允许读 `MountTable`；不得 stat 卷或子挂载。
+- dissenter 不需要 root（普通进程即可），不要为了它引入特权 helper。
+- `SparsebundleManager` 的 `attach`/`detach`/`ensureAttached` 必须持有进程内
+  `NSRecursiveLock`：多个连接会并发发现卷未挂载并同时 `hdiutil attach`，失败方报
+  `no mountable file systems`，还会留下"盘已 attach、卷未 mount"的状态。
+
 **启动顺序**
 
 - `checkSetup → reconcile → autoConnect`。反过来会让窗口卡在"正在检查环境…"（reconcile
@@ -133,7 +151,7 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
 | 重启后连接没自动连 | `~/.remotedrive/run/app.pid`、`connections.json` 的 `autoConnect`、登录项状态 | 手动点「连接」；确认 helper 没有把新实例的挂载当成残留（`app.pid` 保护） |
 | 状态停在「已自动重连 6 次仍未成功」 | `/usr/bin/log show --last 10m --predicate 'subsystem == "com.remotedrive"'`（VM 的 zsh 里 `log` 是内建命令，必须写全路径） | 重连预算用尽：先查主机/网络是否恢复，再手动点「连接」（会重置预算）。若日志里一直 `staleMount`，按 §3 检查残留挂载是否清理不干净 |
 | master 被杀后一分钟内挂载不可用 | 日志 `health: master gone for …, rebuilding` | 设计如此：两拍确认 + 卸载 + 退避重挂；等待自动恢复，不要在此期间访问该挂载 |
-| Finder 弹出 `RemoteDrive` 报 "Finder is using it" | — | 已知限制：用应用里的「全部断开」或退出应用；Phase 3 用 `DADiskEject` 接管。Finder 开着卷上的目录时退出会慢（走 DiskArbitration，可能 40 秒以上），这段时间重启应用 autoConnect 可能连不上 |
+| Finder 弹出 `RemoteDrive` 报 "Finder is using it" | 应用是否在运行、`mount \| grep RemoteDrive/` | 有连接时应看到中文 dissenter 并自动断开，几秒后再次弹出即可；应用未运行则先启动应用或手动「全部断开」。子挂载单独弹出仍会失败（见 phase-2 §5.15） |
 | 保存密码时弹系统钥匙串授权 | 构建方式 | ad-hoc 构建改用 `Application Support/RemoteDrive/secrets/*.secret`，见 phase-2 §5.7 |
 | 登录项显示 `notFound` | `SMAppService` 状态 | 先在「系统设置 → 通用 → 登录项」确认；`notFound` 常见于开发构建，见 phase-2 §5.9 |
 | 重建后应用/CLI 一执行就被 SIGKILL（exit 137） | 是否覆盖了正在运行的二进制 | 用 `Scripts/deploy-vm.sh` / `install-vm-app.sh` 的"拷贝成临时名再 rename"方式 |

@@ -113,7 +113,7 @@ Scripts/
 - [x] 崩溃后 `StaleStateReconciler` 清理残留挂载与状态
 - [x] 残留挂载自动清理：连接遇到 `staleMount` 时定点清理该挂载点后重连；
   `umount` 被拒时用 DiskArbitration 兜底（phase-2 §5.12）
-- [x] XCTest / swift-testing（`swift test`，62 项）
+- [x] XCTest / swift-testing（`swift test`，68 项）
 - [x] 登录项（`SMAppService`，偏好设置「通用」页的开关）
 - [x] `~/.ssh/config` 主机别名连接（GUI 编辑器 + `remotedrivectl --ssh-config` / `ssh-hosts`）
 - [x] 偏好设置窗口（通用 / 新建连接 / 高级三页，含启动时打开主窗口）
@@ -147,13 +147,15 @@ Scripts/
   - 指数退避重连
   - 监听 sshfs 进程退出并上报状态（原先 sshfs 退出后只是静默变成「未连接」，
     用户需要手动点「连接」）
-- 多个连接并发挂载/卸载；串行化 sparsebundle detach。
+- 多个连接并发挂载/卸载；串行化 sparsebundle detach：**已完成**（attach/detach 在
+  `SparsebundleManager` 内用递归锁串行化，并发 attach 的 `no mountable file systems` 已修，
+  见 phase-2 §5.15）。
 - 卷名冲突检测与用户提示。
 - 挂载点非空检测；重命名规则；Unicode/空格/长名称测试。
-- Eject 协调：
+- Eject 协调：**已完成（MVP+）**（phase-2 §5.15）
   - MVP：菜单 Disconnect All + 错误提示；
-  - 进阶：DiskArbitration dissenter，在父卷 unmount 前自动卸载子挂载
-    （`DADiskUnmount` 目前只用于清理失败的 `umount`，见 phase-2 §5.12）。
+  - 进阶：DiskArbitration approval + 中文 dissenter，有子挂载时自动断开全部连接，
+    用户再次弹出即可成功（`DADiskUnmount` 仍用于清理失败的 `umount`，见 phase-2 §5.12）。
 - 诊断：
   - `os.Logger` + 文件日志轮转
   - Copy Diagnostics（版本、FUSE-T 版本、mount table、最近日志，脱敏）
