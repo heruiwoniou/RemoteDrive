@@ -291,13 +291,78 @@ public enum CleanupService {
         return true
     }
 
+    /// Paths with an `rmdir` still in flight, so repeated reconcile rounds do
+    /// not pile up blocked threads on the same dead mount.
+    private static let rmdirLock = NSLock()
+    private static var rmdirInFlight: Set<String> = []
+
     public static func removeMountPointIfEmpty(_ mountPoint: String) {
         guard !MountTable.isMounted(mountPoint) else { return }
-        // `rmdir(2)` reports ENOTEMPTY without reading the directory. Listing a
-        // dead FUSE mount with FileManager blocks forever, which used to hang
-        // the teardown helper (a leftover `.DS_Store` can keep the directory;
-        // that is harmless, the directory is reused on the next mount).
-        rmdir(mountPoint)
+        rmdirLock.lock()
+        let isNew = rmdirInFlight.insert(mountPoint).inserted
+        rmdirLock.unlock()
+        guard isNew else { return }
+
+        // `rmdir(2)` reports ENOTEMPTY without reading the directory, so it is
+        // still the cheapest check. But it can also block inside the kernel on
+        // a dead FUSE-T mount, which used to wedge reconcile (and the teardown
+        // helper) forever. Run it off the calling thread and bound the wait: a
+        // leftover empty directory is harmless, a wedged startup is not.
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            rmdir(mountPoint)
+            rmdirLock.lock()
+            rmdirInFlight.remove(mountPoint)
+            rmdirLock.unlock()
+            finished.signal()
+        }
+        _ = finished.wait(timeout: .now() + 3)
+    }
+
+    /// Pids of `remotedrive-unmount` processes. A quit spawns one; a relaunch
+    /// that starts while it is still running would race with it.
+    public static func unmountHelperPIDs() -> [Int32] {
+        guard let result = try? ProcessRunner.run(
+            executable: RemoteDrivePaths.ps,
+            arguments: ["-axo", "pid=,command="],
+            timeout: 10
+        ), result.succeeded else {
+            return []
+        }
+        let name = (RemoteDrivePaths.unmountHelper as NSString).lastPathComponent
+        return result.stdout.split(whereSeparator: \.isNewline).compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let parts = trimmed.split(
+                maxSplits: 1,
+                whereSeparator: \.isWhitespace
+            )
+            guard parts.count == 2, let pid = Int32(parts[0]), pid != getpid()
+            else { return nil }
+            // Match the executable itself, not a command line that merely
+            // mentions it (`grep remotedrive-unmount`, `tail -f ...`).
+            let executable = String(parts[1]).split(separator: " ").first.map(String.init)
+            guard let executable,
+                  (executable as NSString).lastPathComponent == name
+            else { return nil }
+            return pid
+        }
+    }
+
+    /// Waits for an in-flight quit helper to exit, up to `timeout`.
+    ///
+    /// Mounting while the helper is still tearing the previous session down
+    /// makes both sides fight: it can unmount the fresh mounts or detach the
+    /// volume underneath them.
+    @discardableResult
+    public static func waitForUnmountHelper(timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if unmountHelperPIDs().isEmpty {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return unmountHelperPIDs().isEmpty
     }
 
     public static func waitForUnmount(

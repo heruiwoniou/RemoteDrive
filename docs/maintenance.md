@@ -8,7 +8,7 @@
 
 ```bash
 swift build                     # 全部目标（Core、CLI、App、askpass、unmount helper）
-swift test                      # swift-testing 单元测试（当前 52 项）
+swift test                      # swift-testing 单元测试（当前 60 项）
 
 Scripts/build-app.sh            # 组装 build/RemoteDrive.app（ad-hoc 签名）
 Scripts/install-vm-app.sh       # 构建并安装到测试 VM，~ /Applications/RemoteDrive.app
@@ -43,6 +43,10 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
    命令行带 `-r`，历史上就是因为匹配不到它而留下死挂载（见 phase-2 §5.12）。VM 里保留
    `home.host`（只读、autoConnect）就是为这条回归。
 5. 碰了 CLI 参数或核心挂载流程时，跑 `Scripts/vm-phase1-test.sh`（35 项集成测试）。
+6. 碰了偏好设置/启动行为时：改一遍默认值确认写进 `defaults read com.remotedrive.app`、
+   新建连接按新默认值预填；关掉「启动时打开主窗口」重启确认没有窗口，再用
+   `open RemoteDrive.app` 确认窗口能回来。跑退出测试前先关掉浏览 RemoteDrive 的 Finder
+   窗口，否则清理会走 DiskArbitration 兜底，耗时可能超过脚本的等待窗口。
 
 ## 3. 不变量（改动时不要破坏）
 
@@ -55,6 +59,9 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
 - 只有"挂载点已不在挂载表里"才删除挂载点目录、清 run state。
 - force 清扫 master 之后要删掉 run 目录里的 `*.sock`：退出可能发生在"master 已起、
   state 未写"的窗口里，socket 会留到下次启动。该清扫只在没有更新实例运行时执行。
+- 旧 helper 与新实例必须串行：应用启动时先 `CleanupService.waitForUnmountHelper`（最多 15 秒），
+  helper 在每步卸载/清扫/detach 前用 `abortCheck` 重读 `app.pid`，发现别的实例登记过就中止
+  （日志 `aborted=newer-instance`）。否则旧 helper 会把新实例刚挂上的挂载卸掉、把卷 detach。
 
 **死挂载**
 
@@ -63,6 +70,8 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
   `URL(fileURLWithPath:)`、`URL.standardizedFileURL`——它们会 `stat`。
 - 删除空的挂载点目录用 `rmdir(2)`（`CleanupService.removeMountPointIfEmpty`）：
   它不读目录，非空时返回 `ENOTEMPTY`。用 `FileManager` 枚举会在死挂载上卡死 helper。
+  但 `rmdir` 自己也可能在内核里永久阻塞（死挂载的 dentry 已经消失、`mount` 里却还有记录），
+  所以它在后台队列执行、最多等 3 秒，同一路径只允许一个在途调用。不要改回同步调用。
 - 需要给系统传路径时用 `CFURLCreateWithFileSystemPath`（DiskArbitration 路径就是这么做的）。
 - `umount -f` 被拒（EPERM）时走 `DiskArbitrationUnmount`（`DADiskUnmount` + force）。
   它必须在独立线程执行、带超时，并且同一个挂载点只允许一个在途尝试。
@@ -100,11 +109,12 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
 |---|---|---|
 | 状态显示「残留挂载无法自动清理：…」 | 状态里的 `umount`/`DiskArbitration` 详情、`~/Library/Logs/RemoteDrive/unmount.log`、`mount \| grep RemoteDrive/` | 应用会自动清理 20 秒；仍失败则 `sudo umount -f <挂载点>`，再点「连接」。若反复出现，按 §3「FUSE-T helper 识别」检查 helper 是否残留 |
 | 子挂载卡死（`ls` 不返回） | `mount` 里还有 `fuse-t:/<name>`，但 `ps` 里没有 sshfs/helper | 从另一个会话 `umount -f`（通常成功）；再不行 `~/bin/remotedrive-unmount --all --detach` |
-| `remotedrive-unmount` 一直不退出 | `sample <pid> 1`，看是否停在 `readdir`/`hdiutil`/`getmntinfo`；`tail ~/Library/Logs/RemoteDrive/unmount.log` | 180 秒看门狗会自己退出并记日志；期间可以先 `kill -9`，再从 ssh `umount -f` |
+| `remotedrive-unmount` 一直不退出 | `sample <pid> 1`，看是否停在 `rmdir`/`readdir`/`hdiutil`/`getmntinfo`；`tail ~/Library/Logs/RemoteDrive/unmount.log` | 180 秒看门狗会自己退出并记日志；期间可以先 `kill -9`，再从 ssh `umount -f` |
+| 挂载记录卸不掉：`umount -f` 报 `No such file or directory`、`diskutil unmount force` 失败，但 `mount` 里还在 | `hdiutil detach -force /Volumes/RemoteDrive` | 可能先报 `drive not detached`，卷随后消失；再启动应用会重新 attach 并挂载（见 phase-2 §5.13） |
 | 应用一直停在「正在检查环境…」 | `sample <pid> 1`，看启动任务栈是否停在 `lstat`/`stat` | 死挂载上做了 stat：清掉挂载后重启应用；并按 §3 修正调用点 |
 | 连接报 `SSH 连接失败:` 后面只有 debug1 头几行 | `~/Library/Logs/RemoteDrive/<name>-master.log` 末尾 | 常见是认证没走通（agent 不可用、key 口令未输入、known_hosts 未接受）；`ssh <alias>` 在终端验证 |
 | 重启后连接没自动连 | `~/.remotedrive/run/app.pid`、`connections.json` 的 `autoConnect`、登录项状态 | 手动点「连接」；确认 helper 没有把新实例的挂载当成残留（`app.pid` 保护） |
-| Finder 弹出 `RemoteDrive` 报 "Finder is using it" | — | 已知限制：用应用里的「全部断开」或退出应用；Phase 3 用 `DADiskEject` 接管 |
+| Finder 弹出 `RemoteDrive` 报 "Finder is using it" | — | 已知限制：用应用里的「全部断开」或退出应用；Phase 3 用 `DADiskEject` 接管。Finder 开着卷上的目录时退出会慢（走 DiskArbitration，可能 40 秒以上），这段时间重启应用 autoConnect 可能连不上 |
 | 保存密码时弹系统钥匙串授权 | 构建方式 | ad-hoc 构建改用 `Application Support/RemoteDrive/secrets/*.secret`，见 phase-2 §5.7 |
 | 登录项显示 `notFound` | `SMAppService` 状态 | 先在「系统设置 → 通用 → 登录项」确认；`notFound` 常见于开发构建，见 phase-2 §5.9 |
 | 重建后应用/CLI 一执行就被 SIGKILL（exit 137） | 是否覆盖了正在运行的二进制 | 用 `Scripts/deploy-vm.sh` / `install-vm-app.sh` 的"拷贝成临时名再 rename"方式 |

@@ -14,6 +14,8 @@ public enum StaleStateReconciler {
         public var failures: [String] = []
         public var masterSweeps = 0
         public var detachedVolume = false
+        /// A callback asked us to stop (a newer app instance took over).
+        public var aborted = false
 
         public var isEmpty: Bool {
             removedStates.isEmpty && unmounted.isEmpty && failures.isEmpty
@@ -28,18 +30,27 @@ public enum StaleStateReconciler {
     ///   - protectSupervisorPID: pid of a *newer* app instance. Its connections
     ///     and mounts are left alone, so quitting and immediately relaunching
     ///     does not kill the fresh instance's mounts.
+    ///   - abortCheck: polled before every destructive step. The quit helper
+    ///     uses it to stop as soon as a newer app instance starts, otherwise the
+    ///     teardown would unmount the mounts that instance just created and
+    ///     detach the volume under it.
     @discardableResult
     public static func reconcile(
         force: Bool = false,
         detachVolume: Bool = false,
         retrySeconds: TimeInterval = 12,
-        protectSupervisorPID: Int32? = nil
+        protectSupervisorPID: Int32? = nil,
+        abortCheck: (() -> Bool)? = nil
     ) -> Report {
         var report = Report()
         let states = (try? RunStateStore.loadAll()) ?? []
         var unresolved: Set<String> = []
 
         for state in states {
+            if abortCheck?() == true {
+                report.aborted = true
+                break
+            }
             if let protected = protectSupervisorPID, state.supervisorPID == protected {
                 report.kept.append(state.name)
                 continue
@@ -102,6 +113,10 @@ public enum StaleStateReconciler {
         )
         let volume = MountTable.standardizedPath(RemoteDrivePaths.volumeRoot.path) + "/"
         for entry in MountTable.entries() {
+            if abortCheck?() == true {
+                report.aborted = true
+                break
+            }
             let path = MountTable.standardizedPath(entry.mountPoint)
             guard path.hasPrefix(volume),
                   !known.contains(path),
@@ -137,24 +152,36 @@ public enum StaleStateReconciler {
         // its ControlMaster. Skip the sweep when a newer instance shares the
         // run directory: its masters live there too.
         if force, protectSupervisorPID == nil {
-            let removedMasters = CleanupService.terminateMasters(
-                under: RemoteDrivePaths.runDirectory.path
-            )
-            if removedMasters > 0 {
-                report.masterSweeps = removedMasters
+            if abortCheck?() == true {
+                report.aborted = true
+            } else {
+                let removedMasters = CleanupService.terminateMasters(
+                    under: RemoteDrivePaths.runDirectory.path
+                )
+                if removedMasters > 0 {
+                    report.masterSweeps = removedMasters
+                }
+                // Their sockets are dead now. A quit in the middle of a mount can
+                // leave one behind, and the next launch would otherwise report a
+                // leftover socket in the run directory.
+                removeStaleSockets()
             }
-            // Their sockets are dead now. A quit in the middle of a mount can
-            // leave one behind, and the next launch would otherwise report a
-            // leftover socket in the run directory.
-            removeStaleSockets()
         }
 
         if detachVolume {
-            let remaining = MountTable.mountedPaths(under: RemoteDrivePaths.volumeRoot.path)
-            if remaining.isEmpty {
-                report.detachedVolume = (try? SparsebundleManager().detach()) != nil
+            if report.aborted || abortCheck?() == true {
+                report.aborted = true
             } else {
-                report.failures.append("仍有挂载，未 detach 卷: \(remaining.joined(separator: ", "))")
+                let remaining = MountTable.mountedPaths(
+                    under: RemoteDrivePaths.volumeRoot.path
+                )
+                if remaining.isEmpty {
+                    report.detachedVolume = (try? SparsebundleManager().detach()) != nil
+                } else {
+                    report.failures.append(
+                        "仍有挂载，未 detach 卷: \(remaining.joined(separator: ", "))"
+                    )
+                }
             }
         }
 

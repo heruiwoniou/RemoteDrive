@@ -40,10 +40,12 @@ RemoteDrive.app (menu bar + main window)
 ├── App/UI
 │   ├── MenuBarController (NSStatusItem)
 │   ├── ConnectionListView / ConnectionEditor (SwiftUI)
+│   ├── PreferencesView / PreferencesModel (设置窗口：通用 / 新建连接 / 高级)
 │   ├── SetupWizard (FUSE-T/sshfs 检测与安装引导)
 │   └── HostKeySheet / DiagnosticsView
 ├── Core (RemoteDriveCore)
 │   ├── ConnectionStore          // 连接元数据，JSON
+│   ├── Preferences              // 全局偏好（UserDefaults pref.*），新连接的默认值
 │   ├── CredentialStore          // Keychain
 │   ├── SparsebundleManager      // hdiutil create/attach/detach
 │   ├── VolumeMonitor            // getmntinfo / statfs
@@ -266,12 +268,14 @@ master 生命周期：
    由 `diskarbitrationd` 以特权卸载；该调用放在独立线程并带超时，且不得在其中调用会 `stat`
    的 Foundation API（`URL(fileURLWithPath:)` 在死挂载上会永久阻塞）；
 7. `ssh -S <socket> -O exit`；
-8. 删除空的挂载点目录。
+8. 删除空的挂载点目录：`rmdir(2)` 放在后台队列执行、最多等 3 秒（同一路径去重）。死挂载上
+   `rmdir` 本身也可能阻塞在内核里，不能同步调用。
 
 注意：
 
 - 不对 `go-nfsv4` 发 SIGKILL（会导致 stale NFS mount）；
-- `diskutil unmount force` 只作为最后手段，并且必须在后台/带超时执行；Phase 0 中它曾在 stale mount 上卡在 `U` 状态；
+- 退出 helper 与新实例串行：helper 在每步破坏性操作前重读 `app.pid`，发现别的活实例就中止
+  （`aborted=newer-instance`）；应用启动时先等旧的 helper 退出（最多 15 秒）再 attach/挂载；- `diskutil unmount force` 只作为最后手段，并且必须在后台/带超时执行；Phase 0 中它曾在 stale mount 上卡在 `U` 状态；
 - 清理流程本身要可重入、幂等。
 
 ### 4.9 ConnectionSupervisor

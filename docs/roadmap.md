@@ -113,10 +113,10 @@ Scripts/
 - [x] 崩溃后 `StaleStateReconciler` 清理残留挂载与状态
 - [x] 残留挂载自动清理：连接遇到 `staleMount` 时定点清理该挂载点后重连；
   `umount` 被拒时用 DiskArbitration 兜底（phase-2 §5.12）
-- [x] XCTest / swift-testing（`swift test`，52 项）
-- [x] 登录项（`SMAppService`，「设置」sheet 的开关）
+- [x] XCTest / swift-testing（`swift test`，60 项）
+- [x] 登录项（`SMAppService`，偏好设置「通用」页的开关）
 - [x] `~/.ssh/config` 主机别名连接（GUI 编辑器 + `remotedrivectl --ssh-config` / `ssh-hosts`）
-- [ ] 偏好设置窗口（设置 sheet 目前只有登录项）
+- [x] 偏好设置窗口（通用 / 新建连接 / 高级三页，含启动时打开主窗口）
 - [ ] GUI 验收剩余项：菜单栏菜单、Finder「位置」侧边栏（需人工或屏幕录制权限）、注销后自动启动（需人工）
 
 **验收标准**：

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var signalSources: [DispatchSourceSignal] = []
     private var mainWindow: NSWindow?
+    private var preferencesWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -30,7 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             AppModel.shared.start()
         }
-        showMainWindow()
+        if PreferencesModel.shared.values.openMainWindowOnLaunch {
+            showMainWindow()
+        }
 
         // Quitting from the Dock/Activity Monitor uses SIGTERM, which Cocoa
         // does not turn into applicationWillTerminate by itself. Route it
@@ -65,6 +68,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// Launching again (`open RemoteDrive.app`, Finder, Spotlight) brings the
+    /// window back. Needed because the app is `.accessory` and may start without
+    /// a window when `openMainWindowOnLaunch` is off.
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        showMainWindow()
+        return false
+    }
+
     func showMainWindow() {
         if mainWindow == nil {
             let window = NSWindow(
@@ -84,6 +98,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Dedicated settings window (Cmd+,). It lives outside the main window so
+    /// it stays open while the user edits connections behind it.
+    func showPreferences() {
+        if preferencesWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 632, height: 462),
+                styleMask: [.titled, .closable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "RemoteDrive 设置"
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(
+                rootView: PreferencesView(
+                    preferences: PreferencesModel.shared,
+                    loginItem: LoginItem.shared
+                )
+            )
+            window.center()
+            preferencesWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        preferencesWindow?.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -118,9 +157,9 @@ struct MenuContent: View {
         Button("全部断开") { model.disconnectAll() }
         Divider()
         Button("设置…") {
-            AppDelegate.shared.showMainWindow()
-            model.showSettings = true
+            AppDelegate.shared.showPreferences()
         }
+        .keyboardShortcut(",", modifiers: .command)
         Divider()
         Button("退出 RemoteDrive") {
             NSApp.terminate(nil)
@@ -186,18 +225,11 @@ struct MainView: View {
         .sheet(item: $model.pendingSecret) { prompt in
             SecretSheet(prompt: prompt)
         }
-        .sheet(isPresented: $model.showSettings) {
-            SettingsSheet(loginItem: LoginItem.shared)
-        }
         .sheet(isPresented: $isAdding) {
             ConnectionEditor(
                 model: model,
-                connection: Connection(
-                    name: "",
-                    host: "",
-                    username: NSUserName(),
-                    remotePath: "~/",
-                    auth: .agent
+                connection: PreferencesModel.shared.values.newConnection(
+                    username: NSUserName()
                 ),
                 isNew: true
             )
@@ -244,7 +276,7 @@ struct MainView: View {
                 Button("全部断开") { model.disconnectAll() }
                 Button("全部连接") { model.connectAll() }
                 Button {
-                    model.showSettings = true
+                    AppDelegate.shared.showPreferences()
                 } label: {
                     Label("设置", systemImage: "gearshape")
                 }

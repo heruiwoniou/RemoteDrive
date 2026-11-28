@@ -169,15 +169,33 @@ if let newerInstancePID {
     HelperLog.write("newer instance \(newerInstancePID) is running: keep its mounts, skip detach")
 }
 
+// The relaunch can also happen *during* the teardown above (unmounting a
+// stubborn mount can take tens of seconds). Poll before every destructive step
+// and stop as soon as a different instance records itself, otherwise this
+// helper would unmount the fresh mounts and detach the volume under it.
+let abortCheck: () -> Bool = {
+    guard let recorded = AppInstance.recordedPID(),
+          recorded != parentPID,
+          recorded != newerInstancePID,
+          CleanupService.isProcessRunning(recorded)
+    else { return false }
+    HelperLog.write("newer instance \(recorded) appeared: aborting teardown")
+    return true
+}
+
 let report = StaleStateReconciler.reconcile(
     force: options.force,
     detachVolume: detach,
     retrySeconds: options.retrySeconds,
-    protectSupervisorPID: newerInstancePID
+    protectSupervisorPID: newerInstancePID,
+    abortCheck: abortCheck
 )
 
 var summary: [String] = []
 summary.append("force=\(options.force) detach=\(detach)")
+if report.aborted {
+    summary.append("aborted=newer-instance")
+}
 if !report.removedStates.isEmpty {
     summary.append("states=\(report.removedStates.joined(separator: ","))")
 }

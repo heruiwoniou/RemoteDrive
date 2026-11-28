@@ -71,7 +71,6 @@ final class AppModel: ObservableObject {
     @Published var pendingHostKey: HostKeyPrompt?
     @Published var pendingSecret: SecretPrompt?
     @Published var lastError: String?
-    @Published var showSettings = false
 
     private var engines: [UUID: MountEngine] = [:]
     private var trustedOnce: Set<UUID> = []
@@ -92,6 +91,11 @@ final class AppModel: ObservableObject {
         AppInstance.recordCurrentPID()
 
         Task.detached { [weak self] in
+            // A quit helper from the previous session may still be unmounting
+            // (it can take tens of seconds when DiskArbitration is involved).
+            // Attaching/mounting now would race with it, so give it a bounded
+            // head start before touching the volume.
+            _ = CleanupService.waitForUnmountHelper(timeout: 15)
             // Check the environment first: a wedged leftover mount can make
             // reconciliation slow, and the window should not sit on
             // "正在检查环境…" while that happens.

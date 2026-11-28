@@ -58,9 +58,10 @@ CLI 的 `mount` 已经改到同一个 `MountEngine` 上，两条路径不会再�
 | 崩溃后重启清理残留挂载/状态 | 已实现（`StaleStateReconciler`，CLI `cleanup` 与 `remotedrive-unmount` 同源）；连接遇到残留挂载时自动定点清理并重连，`umount` 被拒时改用 DiskArbitration（见 §5.12） |
 | 挂载进行中退出（例如密码 sheet 还没填） | 已实现：取消并清理，约 100 ms 退出 |
 | 退出后立刻重启 | 已实现：旧连接被清理，新实例的挂载受保护并自动重试 |
-| 单元测试（swift-testing） | 已实现，52 项（`swift test`） |
-| 登录项（SMAppService） | 已实现：设置 sheet 里的「登录时启动」开关，`register`/`unregister`、状态文案与 `requiresApproval` 引导（见 §5.9） |
-| 偏好设置窗口 | 部分实现：已有设置 sheet（目前只有登录项开关，入口是菜单「设置…」和主窗口齿轮按钮），没有全局偏好页 |
+| 单元测试（swift-testing） | 已实现，60 项（`swift test`） |
+| 登录项（SMAppService） | 已实现：偏好设置「通用」页的「登录时启动」开关，`register`/`unregister`、状态文案与 `requiresApproval` 引导（见 §5.9） |
+| 偏好设置窗口 | 已实现：独立「RemoteDrive 设置」窗口（菜单「设置…」/⌘, 与主窗口齿轮按钮），三个标签页——通用（登录项、启动时打开主窗口）、新建连接（默认远端路径、只读、自动连接、断线重连、保活间隔）、高级（打开日志/运行状态目录、恢复默认设置）。值即时写入 `UserDefaults`（`pref.*`），新建连接编辑器据此预填（见 §5.13） |
+| 启动行为 | 已实现：`pref.openMainWindowOnLaunch` 为关时启动只留菜单栏图标；`open`/Finder 再次启动应用会调 `applicationShouldHandleReopen` 打开主窗口 |
 | Finder Eject 协调 | 未实现（Phase 3） |
 
 ## 4. 验证记录
@@ -73,14 +74,20 @@ VM（macOS 26.6.2，解锁会话）中的自动化结果：
 | 退出（SIGTERM，共 8 轮） | 应用 138–161 ms 退出；helper 在 1–2 s 内卸载子挂载、清空 run 目录并 detach 卷 |
 | 挂载中退出（密码提示未填，共 5 轮） | 应用 89–100 ms 退出；askpass helper 立即失败，master 被清扫，无残留 |
 | 退出后立刻重启（共 3 轮） | 旧连接被 helper 清理，新实例重新挂载成功，卷不被 detach |
+| 退出后 0.5 秒重启（抢挂载） | 旧 helper 日志出现 `newer instance <pid> appeared: aborting teardown` / `aborted=newer-instance`，不 detach；新实例等旧 helper 退出后挂载，两条子挂载的 sshfs 父进程都是新实例，`ls` 两边正常 |
 | 添加连接（编辑器） | 打开 sheet、填写字段、保存后列表与 `connections.json` 出现新连接 |
 | 删除连接（右键菜单） | 菜单项「删除」生效，列表与 `connections.json` 同时移除 |
 | Finder 浏览 | `/Volumes/RemoteDrive` 在 Finder 中打开，子目录 `loopback` 可浏览（1 项） |
 | CLI 回归 | `Scripts/vm-phase1-test.sh` 35 项全过 |
-| 单元测试 | `swift test` 52 项全过（Xcode 27.2 许可接受后可用） |
+| 单元测试 | `swift test` 60 项全过（Xcode 27.2 许可接受后可用） |
 | 密码存储（ad-hoc 构建） | 连接 passkey 时不再出现系统授权弹框；密码写入 `Application Support/RemoteDrive/secrets/*.secret`（0600），再次连接静默复用 |
 | 退出清理的 umount 路径 | 构造"sshfs 已死但挂载仍在"的场景，helper 用 `umount -f` 成功清理（见 §5.6） |
 | 登录项开关 | 打开「设置」→ 勾选「登录时启动」：勾选后状态变为 `enabled` 并显示「已启用…」；取消后回到 `notRegistered`（「未启用：登录后需要手动打开 RemoteDrive。」）；退出应用再启动，开关仍为开启，说明 BTM 已持久化 |
+| 偏好设置窗口（三页） | 主窗口齿轮按钮打开「RemoteDrive 设置」，AX 树里 `tablist` 有 通用/新建连接/高级 三个 `radiobutton`；「通用」显示登录项与「启动时打开主窗口」两个开关；「新建连接」显示默认远端路径文本框、三个默认开关和保活间隔 `incrementor`；「高级」显示「打开日志文件夹」「打开运行状态文件夹」「恢复默认设置」 |
+| 偏好设置持久化 | 改默认远端路径为 `/srv/data`（真实键盘输入，`set-value` 不提交 SwiftUI 绑定）、打开「默认只读挂载」「默认启动时自动连接」：`defaults read com.remotedrive.app` 出现对应 `pref.*` 键；重启应用后 UI 仍显示这些值 |
+| 新建连接预填 | 按上面的偏好新建连接：编辑器 sheet 的「远端路径」预填 `/srv/data`，「只读挂载」「启动时自动连接」均已勾选 |
+| 恢复默认设置 | 「高级」→「恢复默认设置」弹出确认 alert（取消/恢复）；点「恢复」后 `pref.*` 回到 `~/`、只读与自动连接关闭、断线重连开启、保活 15 秒，「新建连接」页同步刷新 |
+| 启动不打开窗口 | 关闭「启动时打开主窗口」→ 退出重启：应用进程在跑但 `list-windows` 为空；再次 `open RemoteDrive.app` 触发 `applicationShouldHandleReopen`，主窗口出现（这是窗口关掉后唯一可靠的找回方式，见 §5.4） |
 | ssh config 别名（CLI） | VM 的 `~/.ssh/config` 加入 `Host rd-loopback`（HostName localhost、User macvm、IdentityFile ~/.ssh/loopback）后，`remotedrivectl mount --name cfgtest --ssh-config rd-loopback --path /Users/macvm` 1 秒内挂载成功，`ls` 可浏览；`unmount` 正常；`ssh-hosts` 列出 3 个别名及解析结果 |
 | ssh config 别名（未知主机密钥） | `Host rd-unknown`（HostName 127.0.0.1，key 未在 known_hosts 中）挂载失败并提示「首次连接 rd-unknown：请先在终端运行 ssh rd-unknown 确认主机密钥，然后重试。」 |
 | ssh config 别名（GUI） | 新建连接 → 连接方式选「使用 ~/.ssh/config」→「选择…」列出 `~/.ssh/config` 中的主机 → 选 `rd-loopback` 后显示解析结果「→ macvm@localhost」→ 添加后列表显示 `rd-loopback:/Users/macvm/Downloads`，点连接 1 秒内挂载；右键删除后列表与 `connections.json` 同步移除 |
@@ -160,6 +167,15 @@ VM 锁屏时：
    结论：macOS 把"能否卸载该挂载"和挂载所属的会话/责任进程绑定，换 session 就失去资格。
    现在 helper 不再调用 `SETSID`，仍是独立进程（比应用活得久），但留在应用的 session 里。
 
+3. **退出后立刻重启会和新实例抢挂载**（2026-11-28 观察到）：旧 helper 卸载慢的时候
+   （DiskArbitration 兜底、每次 `umount` 等 5 秒），新实例已经 attach 卷、在同一批挂载点上
+   重新挂载；旧 helper 接着把**新挂载**卸掉、把卷 detach，于是新实例的 autoConnect 全部失效，
+   `vm-quit-test.sh` 的下一轮看到 0 个子挂载。现在两道闸：
+   - 应用启动时先 `CleanupService.waitForUnmountHelper(timeout: 15)`，等旧的
+     `remotedrive-unmount` 退出再 attach/挂载（正常情况下只多等 1–2 秒）；
+   - helper 在每次卸载/清扫/detach 之前用 `abortCheck` 重新读 `app.pid`：一旦发现有别的
+     活实例登记过，立即中止（日志 `aborted=newer-instance`），不碰它的挂载和卷。
+
 顺带修掉的另一个细节：sshfs 死亡时挂载有时会自己消失、有时留下死挂载；
 两种情况都能收尾（前者直接 detach，后者走 `umount -f`），并且 `umount` 的
 stderr 会写进 `~/Library/Logs/RemoteDrive/unmount.log`，便于下次定位。
@@ -176,6 +192,7 @@ stderr 会写进 `~/Library/Logs/RemoteDrive/unmount.log`，便于下次定位�
 `umount -f` 即可恢复。后来复现到更具体的一处：栈停在
 `StaleStateReconciler.reconcile → CleanupService.removeMountPointIfEmpty`，是里面的
 `readdir` 在死挂载上阻塞。该函数已改为 `rmdir(2)`，helper 也加了 180 秒看门狗（§5.12 第 7、9 条）。
+后来在同一栈上又见到 `rmdir` 本身阻塞：现在它被放到后台线程、最多等 3 秒（§5.13）。
 
 ### 5.7 ad-hoc 签名导致每次重建都弹钥匙串授权框
 现象：连接需要保存密码的连接时，系统弹出 SecurityAgent 授权框（"RemoteDrive 想要使用
@@ -360,14 +377,52 @@ SMAppService.mainApp.status           // .enabled / .notRegistered / .requiresAp
 run 目录为空、无残留进程，应用 ~0.5 秒退出；重启后 loopback 与 home.host（只读、`~/`）
 都自动连上；GUI 新建 `~/` 别名连接并挂载到家目录。
 
+### 5.13 偏好设置窗口与启动行为
+
+设置从 sheet 改成了独立窗口（「RemoteDrive 设置」，`PreferencesView` + `PreferencesModel`），
+原因：sheet 挂在上一次的主窗口上，窗口关掉就没法设置；而偏好里的「启动时打开主窗口」正是
+用来控制窗口是否出现的。
+
+- 值放在 `AppPreferences`（`RemoteDriveCore/Preferences.swift`），键名 `pref.*`，每次改动
+  即时 `UserDefaults.set`。读取时用 `object(forKey:) == nil` 区分"没设过"和"设为 false"，
+  否则关掉开关重启会被默认值覆盖。
+- 远端路径的写入是原样的（否则光标会和补全打架），在 `newConnection(username:)` 里统一
+  `sanitizeRemotePath`：空、`~`、相对路径、`~user` 都回落到 `~/`。
+- 新建连接编辑器的初稿来自 `PreferencesModel.shared.values.newConnection(username:)`；
+  偏好只预填新连接，不回头改已有连接。
+- 关掉「启动时打开主窗口」后，`applicationDidFinishLaunching` 不再 `showMainWindow()`。
+  必须同时实现 `applicationShouldHandleReopen`：应用是 `.accessory`，窗口关掉后
+  Finder/`open RemoteDrive.app` 是唯一可靠的入口（菜单栏项在 AX 里仍然没有名字，§5.4，
+  自动化点不到；真机上用户点菜单栏图标即可）。
+- 自动化注意：打启动开关时 `set-value` 不会提交 SwiftUI 的 TextField 绑定，必须
+  `type --headed` 真实输入（§5.8 同款问题）。标签页在 AX 里是 `radiobutton`，
+  `TabView` 的页内容会随选中项整体替换，ref 需要重新取。
+
+这轮调试还发现 `rmdir(2)` 并非永远安全：
+
+- 现象：一次"Finder 正开着 RemoteDrive 卷时退出"之后，`umount -f` 返回
+  `No such file or directory`，挂载记录却一直在 `mount` 里；随后应用启动任务和
+  `remotedrive-unmount` 的 `sample` 都停在
+  `StaleStateReconciler.reconcile → CleanupService.removeMountPointIfEmpty → rmdir`
+  （内核不可中断，helper 最后靠 180 秒看门狗才退出）。
+- 处理：`removeMountPointIfEmpty` 仍先看 `MountTable`，然后把 `rmdir` 丢到后台队列执行，
+  最多等 3 秒；同一路径只允许一个在途 `rmdir`，避免重试时堆积阻塞线程。删除失败/超时
+  只留下一个空目录，下次挂载会复用，不影响启动。
+- 恢复被卡住的 VM：`rmdir`/`umount`/`diskutil unmount force` 都无效时，
+  `hdiutil detach -force /Volumes/RemoteDrive`（可能先报 `drive not detached`，但卷随后消失），
+  再重启应用即可重新 attach 并挂载。
+- 相关但不同的问题：Finder 打开着卷上的目录时，退出清理会走 DiskArbitration 兜底，
+  整体可能超过 40 秒；在这段时间里重启应用，autoConnect 可能连不上。跑
+  `Scripts/vm-quit-test.sh` 前先关掉 Finder 窗口。
+
 ## 6. 已知差距
 
 - **登录项**：已接 `SMAppService`（见 §5.9）；"登录后自动启动"这一条还需要人工注销验证。
-- **偏好设置**：设置 sheet 目前只有登录项开关，没有全局设置页。
+- **偏好设置**：已有三页设置窗口（见 §5.13），但没有"仅首次启动时打开主窗口"这类条件逻辑，
+  只有全局开关。
 - **ssh config 别名**：主机密钥完全交给用户的 `~/.ssh/known_hosts`，别名连接不会出现应用内的
   指纹确认 sheet；首次连接需要先在终端里接受一次。
 - **菜单栏明细**：菜单项只显示连接名和状态符号，没有逐连接的子菜单（断开/在 Finder 中显示）。
-- **首次启动窗口**：窗口总在启动时打开；尚未做"仅首次/环境不满足时打开"。
 - **Finder 侧边栏与菜单栏项的视觉验收**：见 §5.8，需要人工或屏幕录制权限。
 - **退出后立刻重启**：新实例会重试被旧实例占用的连接，连接遇到残留挂载会自动定点清理
   （`clearLeftoverMount` + DiskArbitration，见 §5.12）；目前只重连一次，清理窗口 20 秒，

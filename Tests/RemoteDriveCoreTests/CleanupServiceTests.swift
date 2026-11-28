@@ -30,3 +30,40 @@ struct CleanupServiceTests {
         #expect(!CleanupService.isHelperCommand(sshfs, volname: "home.host"))
     }
 }
+
+@Suite("挂载点目录清理")
+struct MountPointCleanupTests {
+    private func makeDirectory() throws -> String {
+        let path = NSTemporaryDirectory()
+            + "remotedrive-mountpoint-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(
+            atPath: path,
+            withIntermediateDirectories: true
+        )
+        return path
+    }
+
+    @Test func removesEmptyMountPoint() throws {
+        let path = try makeDirectory()
+        CleanupService.removeMountPointIfEmpty(path)
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    /// A leftover `.DS_Store` must not cost the helper a blocked `readdir`;
+    /// `rmdir` reports ENOTEMPTY and the directory stays for the next mount.
+    @Test func keepsNonEmptyMountPoint() throws {
+        let path = try makeDirectory()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        FileManager.default.createFile(
+            atPath: (path as NSString).appendingPathComponent(".DS_Store"),
+            contents: Data()
+        )
+
+        CleanupService.removeMountPointIfEmpty(path)
+        #expect(
+            FileManager.default.fileExists(
+                atPath: (path as NSString).appendingPathComponent(".DS_Store")
+            )
+        )
+    }
+}

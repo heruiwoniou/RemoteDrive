@@ -1,6 +1,6 @@
 import AppKit
+import Combine
 import ServiceManagement
-import SwiftUI
 
 /// Login item registration via `SMAppService.mainApp` (macOS 13+).
 ///
@@ -84,52 +84,5 @@ final class LoginItem: ObservableObject {
         }
         text += "\n提示：应用需要放在「应用程序」文件夹，并且需要有效签名。"
         return text
-    }
-}
-
-struct SettingsSheet: View {
-    @ObservedObject var loginItem: LoginItem
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("设置")
-                .font(.headline)
-
-            Toggle(
-                "登录时启动 RemoteDrive",
-                isOn: Binding(
-                    get: { loginItem.isEnabled },
-                    set: { loginItem.setEnabled($0) }
-                )
-            )
-            .accessibilityLabel("登录时启动")
-
-            Text(loginItem.statusDescription)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if loginItem.needsApproval {
-                Button("打开系统设置的「登录项」…") {
-                    loginItem.openSystemSettings()
-                }
-            }
-
-            if let error = loginItem.errorMessage {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack {
-                Spacer()
-                Button("完成") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 460)
     }
 }
