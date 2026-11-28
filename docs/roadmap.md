@@ -113,7 +113,7 @@ Scripts/
 - [x] 崩溃后 `StaleStateReconciler` 清理残留挂载与状态
 - [x] 残留挂载自动清理：连接遇到 `staleMount` 时定点清理该挂载点后重连；
   `umount` 被拒时用 DiskArbitration 兜底（phase-2 §5.12）
-- [x] XCTest / swift-testing（`swift test`，60 项）
+- [x] XCTest / swift-testing（`swift test`，62 项）
 - [x] 登录项（`SMAppService`，偏好设置「通用」页的开关）
 - [x] `~/.ssh/config` 主机别名连接（GUI 编辑器 + `remotedrivectl --ssh-config` / `ssh-hosts`）
 - [x] 偏好设置窗口（通用 / 新建连接 / 高级三页，含启动时打开主窗口）
@@ -140,12 +140,12 @@ Scripts/
 
 **任务**：
 
-- 断线/唤醒 supervisor：
+- 断线/唤醒 supervisor：**已完成**（phase-2 §5.14）
   - `NWPathMonitor`
   - `NSWorkspace.didWakeNotification`
   - master `-O check` 周期检查
   - 指数退避重连
-  - 监听 sshfs 进程退出并上报状态（目前 sshfs 退出后只是静默变成「未连接」，
+  - 监听 sshfs 进程退出并上报状态（原先 sshfs 退出后只是静默变成「未连接」，
     用户需要手动点「连接」）
 - 多个连接并发挂载/卸载；串行化 sparsebundle detach。
 - 卷名冲突检测与用户提示。

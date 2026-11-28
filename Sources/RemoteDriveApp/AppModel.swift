@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import os
 import RemoteDriveCore
 import SwiftUI
 
@@ -65,6 +66,11 @@ struct SetupStatus {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
+    private static let log = Logger(
+        subsystem: "com.remotedrive",
+        category: "supervisor"
+    )
+
     @Published private(set) var connections: [Connection] = []
     @Published private(set) var statuses: [UUID: ConnectionStatus] = [:]
     @Published var setup = SetupStatus()
@@ -76,6 +82,24 @@ final class AppModel: ObservableObject {
     private var trustedOnce: Set<UUID> = []
     private var store = ConnectionStore()
     private var didShutdown = false
+
+    /// Connections the user wants mounted. Reconnects, wake recovery and the
+    /// health check only act on these; `disconnect` removes the id.
+    private var desired: Set<UUID> = []
+
+    private struct RetryState {
+        var attempts = 0
+        var task: Task<Void, Never>?
+    }
+
+    private var retries: [UUID: RetryState] = [:]
+    /// Consecutive health ticks that found the ControlMaster gone, per
+    /// connection. Two in a row are required before rebuilding the session, so
+    /// a momentary `ssh -O check` failure does not kill a working mount.
+    private var masterDeadTicks: [UUID: Int] = [:]
+    private var healthTask: Task<Void, Never>?
+    private let reachability = ReachabilityMonitor()
+    private var lastRestore = Date.distantPast
 
     private init() {}
 
@@ -89,6 +113,14 @@ final class AppModel: ObservableObject {
             lastError = "读取连接失败：\(error)"
         }
         AppInstance.recordCurrentPID()
+
+        // Network changes and wake-ups are the two moments a dropped
+        // connection can come back without the user doing anything.
+        reachability.onReachable = { [weak self] in
+            self?.handleReachable()
+        }
+        reachability.start()
+        startHealthLoop()
 
         Task.detached { [weak self] in
             // A quit helper from the previous session may still be unmounting
@@ -148,6 +180,14 @@ final class AppModel: ObservableObject {
         let launchedHelper = MainActor.assumeIsolated { () -> Bool in
             guard !didShutdown else { return true }
             didShutdown = true
+            healthTask?.cancel()
+            healthTask = nil
+            reachability.stop()
+            for state in retries.values {
+                state.task?.cancel()
+            }
+            retries.removeAll()
+            desired.removeAll()
             for engine in engines.values {
                 engine.prepareForQuit()
             }
@@ -218,6 +258,13 @@ final class AppModel: ObservableObject {
 
     func connect(_ connection: Connection, retrying: Bool = false) {
         guard engines[connection.id] == nil else { return }
+        desired.insert(connection.id)
+        if !retrying {
+            // A manual connect starts with a fresh retry budget.
+            retries[connection.id]?.task?.cancel()
+            retries[connection.id] = nil
+            masterDeadTicks[connection.id] = nil
+        }
         statuses[connection.id] = .connecting(.volume)
 
         let engine = MountEngine(connection: connection)
@@ -238,43 +285,58 @@ final class AppModel: ObservableObject {
                     }
                 }
                 Task { @MainActor [weak self] in
-                    self?.trustedOnce.remove(connectionID)
-                    self?.statuses[connectionID] = .mounted(outcome.mountPoint)
+                    guard let self, self.engines[connectionID] === engine else { return }
+                    self.trustedOnce.remove(connectionID)
+                    self.retries[connectionID] = nil
+                    self.statuses[connectionID] = .mounted(outcome.mountPoint)
+                    Self.log.notice("mounted \(connection.name, privacy: .public)")
+                    self.monitorSession(engine: engine, connection: connection)
                 }
             } catch let error as MountEngineError {
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.engines[connectionID] === engine else { return }
                     self.engines[connectionID] = nil
                     if case .trustRequired(let keys) = error {
                         self.statuses[connectionID] = .failed("等待确认主机密钥")
                         self.pendingHostKey = HostKeyPrompt(connection: connection, keys: keys)
-                    } else {
-                        self.statuses[connectionID] = .failed(error.description)
-                        // A quit (or a dead FUSE-T mount) can leave the mount
-                        // point busy. Try to clear it and reconnect once
-                        // instead of asking the user to run a CLI command.
-                        if case .staleMount(let mountPoint) = error, !retrying {
-                            self.statuses[connectionID] = .failed("正在清理残留挂载…")
-                            self.recoverStaleMount(
-                                connection: connection,
-                                mountPoint: mountPoint
-                            )
-                        }
-                        // After a quit-and-relaunch, the old instance's mount
-                        // may still be alive while its teardown helper runs.
-                        if case .alreadyMounted(_, let pid, let mountPoint) = error, !retrying {
-                            self.retryAfterStaleMountGone(
-                                connection: connection,
-                                pid: pid,
-                                mountPoint: mountPoint
-                            )
-                        }
+                        return
+                    }
+                    self.statuses[connectionID] = .failed(error.description)
+                    // A quit (or a dead FUSE-T mount) can leave the mount
+                    // point busy. Try to clear it and reconnect once
+                    // instead of asking the user to run a CLI command. A
+                    // dropped session leaves the same debris behind, so this
+                    // applies to reconnect attempts too.
+                    if case .staleMount(let mountPoint) = error {
+                        self.statuses[connectionID] = .failed("正在清理残留挂载…")
+                        self.recoverStaleMount(
+                            connection: connection,
+                            mountPoint: mountPoint
+                        )
+                        return
+                    }
+                    // After a quit-and-relaunch, the old instance's mount
+                    // may still be alive while its teardown helper runs.
+                    if case .alreadyMounted(_, let pid, let mountPoint) = error, !retrying {
+                        self.retryAfterStaleMountGone(
+                            connection: connection,
+                            pid: pid,
+                            mountPoint: mountPoint
+                        )
+                        return
+                    }
+                    if retrying {
+                        self.scheduleReconnect(connection, reason: error.description)
                     }
                 }
             } catch {
                 Task { @MainActor [weak self] in
-                    self?.engines[connectionID] = nil
-                    self?.statuses[connectionID] = .failed("\(error)")
+                    guard let self, self.engines[connectionID] === engine else { return }
+                    self.engines[connectionID] = nil
+                    self.statuses[connectionID] = .failed("\(error)")
+                    if retrying {
+                        self.scheduleReconnect(connection, reason: "\(error)")
+                    }
                 }
             }
         }
@@ -334,6 +396,180 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Reconnection
+
+    /// Watches a mounted engine's sshfs process. An exit the app did not ask
+    /// for (not a disconnect, not a quit) is reported and, when the connection
+    /// allows it, retried with backoff.
+    private func monitorSession(engine: MountEngine, connection: Connection) {
+        Task.detached { [weak self] in
+            guard let status = engine.waitUntilExit() else { return }
+            await MainActor.run {
+                self?.handleSessionExit(
+                    connection: connection,
+                    engine: engine,
+                    status: status
+                )
+            }
+        }
+    }
+
+    private func handleSessionExit(
+        connection: Connection,
+        engine: MountEngine,
+        status: Int32
+    ) {
+        let id = connection.id
+        // The engine is gone from `engines` when the user disconnected or the
+        // app is quitting; those exits are expected.
+        guard engines[id] === engine else { return }
+        engines[id] = nil
+        masterDeadTicks[id] = nil
+        let reason = Self.sessionEndReason(status: status, log: engine.sshfsLogTail())
+        Self.log.notice(
+            "session ended \(connection.name, privacy: .public) status=\(status, privacy: .public): \(reason, privacy: .public)"
+        )
+        statuses[id] = .failed(reason)
+        scheduleReconnect(connection, reason: reason)
+    }
+
+    /// Reports and schedules the next attempt. Does nothing for connections
+    /// the user no longer wants, or that opted out of reconnecting.
+    private func scheduleReconnect(_ connection: Connection, reason: String) {
+        let id = connection.id
+        guard desired.contains(id), connection.reconnect, engines[id] == nil else { return }
+
+        var state = retries[id] ?? RetryState()
+        guard ReconnectPolicy.shouldRetry(afterAttempts: state.attempts) else {
+            retries[id] = nil
+            Self.log.error(
+                "giving up \(connection.name, privacy: .public) after \(state.attempts, privacy: .public) attempts"
+            )
+            statuses[id] = .failed(
+                "\(reason)；已自动重连 \(state.attempts) 次仍未成功，可手动点「连接」"
+            )
+            return
+        }
+
+        let delay = ReconnectPolicy.delay(forAttempt: state.attempts)
+        state.attempts += 1
+        let attempt = state.attempts
+        Self.log.notice(
+            "retry \(connection.name, privacy: .public) #\(attempt, privacy: .public) in \(delay, privacy: .public)s"
+        )
+        state.task?.cancel()
+        state.task = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            guard let self,
+                  self.desired.contains(id),
+                  self.engines[id] == nil
+            else { return }
+            self.connect(connection, retrying: true)
+        }
+        retries[id] = state
+        statuses[id] = .failed(
+            "\(reason)；\(Int(delay)) 秒后重连"
+                + "（第 \(attempt)/\(ReconnectPolicy.maxAttempts) 次）"
+        )
+    }
+
+    private func handleReachable() {
+        // Wake and path-change notifications usually arrive together.
+        guard Date().timeIntervalSince(lastRestore) > 2 else { return }
+        lastRestore = Date()
+        Self.log.notice("system reachable again: restoring desired connections")
+        restoreDesiredConnections()
+    }
+
+    /// Re-attempts every connection the user wants mounted whose engine is
+    /// gone (dropped while asleep, or after the network came back). Mounted
+    /// ones are left alone.
+    func restoreDesiredConnections() {
+        for connection in connections where desired.contains(connection.id) {
+            guard connection.reconnect, engines[connection.id] == nil else { continue }
+            let mountPoint = RemoteDrivePaths.mountPoint(for: connection.name).path
+            guard !MountTable.isMounted(mountPoint) else { continue }
+            // A system event is a fresh opportunity: reset the backoff.
+            retries[connection.id] = nil
+            connect(connection, retrying: true)
+        }
+    }
+
+    private func startHealthLoop() {
+        guard healthTask == nil else { return }
+        healthTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard let self else { return }
+                await self.runHealthCheck()
+            }
+        }
+    }
+
+    /// Safety net behind the exit monitor: sshfs can end without the monitor
+    /// seeing it, and a ControlMaster can die while sshfs keeps a mount whose
+    /// next access would hang. Both are rebuilt through the reconnect path.
+    private func runHealthCheck() async {
+        for (id, engine) in engines {
+            guard let connection = connections.first(where: { $0.id == id }),
+                  status(for: connection).isMounted
+            else { continue }
+
+            let sshfsAlive = await Task.detached { engine.isRunning }.value
+            guard engines[id] === engine else { continue }
+            if !sshfsAlive {
+                engines[id] = nil
+                let reason = "连接已断开（sshfs 已退出）"
+                Self.log.error("health: sshfs gone for \(connection.name, privacy: .public)")
+                statuses[id] = .failed(reason)
+                scheduleReconnect(connection, reason: reason)
+                continue
+            }
+
+            let masterAlive = await Task.detached { engine.masterIsRunning() }.value
+            guard engines[id] === engine else { continue }
+            if masterAlive {
+                masterDeadTicks[id] = nil
+                continue
+            }
+            let ticks = (masterDeadTicks[id] ?? 0) + 1
+            masterDeadTicks[id] = ticks
+            guard ticks >= 2 else { continue }
+            masterDeadTicks[id] = nil
+            Self.log.error(
+                "health: master gone for \(connection.name, privacy: .public), rebuilding"
+            )
+            restart(connection, reason: "SSH 主连接已断开")
+        }
+    }
+
+    /// Tears down a session whose transport died but whose process did not,
+    /// then lets the backoff path rebuild it.
+    private func restart(_ connection: Connection, reason: String) {
+        let id = connection.id
+        guard desired.contains(id), connection.reconnect else { return }
+        if let engine = engines[id] {
+            engines[id] = nil
+            statuses[id] = .failed("\(reason)，正在重建连接…")
+            DispatchQueue.global(qos: .userInitiated).async {
+                engine.unmount()
+            }
+        }
+        retries[id] = nil
+        scheduleReconnect(connection, reason: reason)
+    }
+
+    private static func sessionEndReason(status: Int32, log: String) -> String {
+        let base = "连接已断开（sshfs 退出码 \(status)）"
+        let line = log
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .last { !$0.isEmpty }
+        guard let line, !line.isEmpty, line.count <= 160 else { return base }
+        return "\(base)：\(line)"
+    }
+
     func trustHostKey(prompt: HostKeyPrompt) {
         trustedOnce.insert(prompt.connection.id)
         pendingHostKey = nil
@@ -342,16 +578,23 @@ final class AppModel: ObservableObject {
 
     func cancelHostKey(prompt: HostKeyPrompt) {
         pendingHostKey = nil
+        // The user declined: do not let a wake-up or a retry prompt again.
+        desired.remove(prompt.connection.id)
         statuses[prompt.connection.id] = .failed("主机密钥未确认")
     }
 
     func disconnect(_ connection: Connection) {
-        guard let engine = engines[connection.id] else {
-            statuses[connection.id] = .idle
+        let id = connection.id
+        desired.remove(id)
+        retries[id]?.task?.cancel()
+        retries[id] = nil
+        masterDeadTicks[id] = nil
+        guard let engine = engines[id] else {
+            statuses[id] = .idle
             return
         }
-        engines[connection.id] = nil
-        statuses[connection.id] = .idle
+        engines[id] = nil
+        statuses[id] = .idle
         DispatchQueue.global(qos: .userInitiated).async {
             engine.unmount()
         }

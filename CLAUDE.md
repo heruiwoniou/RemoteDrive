@@ -6,7 +6,7 @@ macOS 菜单栏应用：把多个 SSH/SFTP 远端目录挂载到同一个 `Remot
 ## 构建与验证
 
 ```bash
-swift build && swift test        # 单元测试必须全绿（当前 60 项）
+swift build && swift test        # 单元测试必须全绿（当前 62 项）
 Scripts/install-vm-app.sh        # 装到测试 VM（macvm.host）
 Scripts/deploy-vm.sh             # 装 CLI + helpers 到 VM 的 ~/bin
 ```

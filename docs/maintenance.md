@@ -8,7 +8,7 @@
 
 ```bash
 swift build                     # 全部目标（Core、CLI、App、askpass、unmount helper）
-swift test                      # swift-testing 单元测试（当前 60 项）
+swift test                      # swift-testing 单元测试（当前 62 项）
 
 Scripts/build-app.sh            # 组装 build/RemoteDrive.app（ad-hoc 签名）
 Scripts/install-vm-app.sh       # 构建并安装到测试 VM，~ /Applications/RemoteDrive.app
@@ -47,6 +47,9 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
    新建连接按新默认值预填；关掉「启动时打开主窗口」重启确认没有窗口，再用
    `open RemoteDrive.app` 确认窗口能回来。跑退出测试前先关掉浏览 RemoteDrive 的 Finder
    窗口，否则清理会走 DiskArbitration 兜底，耗时可能超过脚本的等待窗口。
+7. 碰了断线/唤醒 supervisor 时：`kill -TERM` 一个 sshfs，确认状态出现断开原因、残留挂载被
+   清理并在 ~20 秒内重挂；`kill` 一个 ControlMaster，确认约两拍（60 秒）后整条会话重建；
+   再从菜单栏手动断开一次，确认 30 秒内没有自动重连；最后跑 `Scripts/vm-quit-test.sh 3`。
 
 ## 3. 不变量（改动时不要破坏）
 
@@ -98,6 +101,20 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
 - GUI 应用从 launchd 启动时**没有 `SSH_AUTH_SOCK`**，`.agent` 认证在应用里不可用，
   需要密码/口令走 askpass。
 
+**断线/唤醒 supervisor**（phase-2 §5.14）
+
+- `desired: Set<UUID>` 是"用户想要挂载"的唯一来源：`connect` 加入，`disconnect`、拒绝主机密钥、
+  `shutdown` 移除。所有自动恢复（重连、网络恢复、唤醒）只处理 `desired` 里的连接——
+  手动断开后不能被唤醒或健康检查拉回来。
+- 退避有界：`ReconnectPolicy` 固定 2/4/8/16/32/60 秒、最多 6 次；手动连接与系统恢复事件
+  重置预算。不要改成无限重试（服务器下线时会不断 spawn ssh/sshfs）。
+- 退出监听和健康检查都不得碰挂载点：只用 `engine.isRunning`（进程）、`MountTable.isMounted`
+  （getmntinfo）、日志文件。`ssh -O check` 会 spawn 一个 ssh，必须在后台线程跑。
+- master 需要连续两拍（约 60 秒）判定死亡才重建；sshfs 退出立即上报。重建走
+  `engine.unmount()` → 退避重挂，卸载必须在后台线程。
+- 重试遇到 `.staleMount` 必须先 `recoverStaleMount`（20 秒清理窗口）再重连，不能在
+  `retrying` 时跳过——否则 6 次重试全部撞在残留挂载上，还会留下死挂载。
+
 **启动顺序**
 
 - `checkSetup → reconcile → autoConnect`。反过来会让窗口卡在"正在检查环境…"（reconcile
@@ -114,6 +131,8 @@ GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需
 | 应用一直停在「正在检查环境…」 | `sample <pid> 1`，看启动任务栈是否停在 `lstat`/`stat` | 死挂载上做了 stat：清掉挂载后重启应用；并按 §3 修正调用点 |
 | 连接报 `SSH 连接失败:` 后面只有 debug1 头几行 | `~/Library/Logs/RemoteDrive/<name>-master.log` 末尾 | 常见是认证没走通（agent 不可用、key 口令未输入、known_hosts 未接受）；`ssh <alias>` 在终端验证 |
 | 重启后连接没自动连 | `~/.remotedrive/run/app.pid`、`connections.json` 的 `autoConnect`、登录项状态 | 手动点「连接」；确认 helper 没有把新实例的挂载当成残留（`app.pid` 保护） |
+| 状态停在「已自动重连 6 次仍未成功」 | `/usr/bin/log show --last 10m --predicate 'subsystem == "com.remotedrive"'`（VM 的 zsh 里 `log` 是内建命令，必须写全路径） | 重连预算用尽：先查主机/网络是否恢复，再手动点「连接」（会重置预算）。若日志里一直 `staleMount`，按 §3 检查残留挂载是否清理不干净 |
+| master 被杀后一分钟内挂载不可用 | 日志 `health: master gone for …, rebuilding` | 设计如此：两拍确认 + 卸载 + 退避重挂；等待自动恢复，不要在此期间访问该挂载 |
 | Finder 弹出 `RemoteDrive` 报 "Finder is using it" | — | 已知限制：用应用里的「全部断开」或退出应用；Phase 3 用 `DADiskEject` 接管。Finder 开着卷上的目录时退出会慢（走 DiskArbitration，可能 40 秒以上），这段时间重启应用 autoConnect 可能连不上 |
 | 保存密码时弹系统钥匙串授权 | 构建方式 | ad-hoc 构建改用 `Application Support/RemoteDrive/secrets/*.secret`，见 phase-2 §5.7 |
 | 登录项显示 `notFound` | `SMAppService` 状态 | 先在「系统设置 → 通用 → 登录项」确认；`notFound` 常见于开发构建，见 phase-2 §5.9 |

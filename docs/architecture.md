@@ -41,6 +41,7 @@ RemoteDrive.app (menu bar + main window)
 │   ├── MenuBarController (NSStatusItem)
 │   ├── ConnectionListView / ConnectionEditor (SwiftUI)
 │   ├── PreferencesView / PreferencesModel (设置窗口：通用 / 新建连接 / 高级)
+│   ├── Supervisor (ReachabilityMonitor：NWPathMonitor + 唤醒通知)
 │   ├── SetupWizard (FUSE-T/sshfs 检测与安装引导)
 │   └── HostKeySheet / DiagnosticsView
 ├── Core (RemoteDriveCore)
@@ -53,6 +54,7 @@ RemoteDrive.app (menu bar + main window)
 │   ├── SSHMaster                // ssh -M -S -N -f
 │   ├── SSHFSSession             // sshfs -f + ControlPath
 │   ├── ConnectionSupervisor     // 状态机、超时、重连
+│   ├── ReconnectPolicy          // 退避表：2/4/8/16/32/60 秒，最多 6 次
 │   ├── CleanupService           // SIGTERM / umount -f / helper 清理
 │   ├── DiskArbitrationUnmount   // umount 被拒时的 DADiskUnmount 兜底（独立线程 + 超时）
 │   └── Diagnostics              // os.Logger + 文件日志
@@ -314,14 +316,19 @@ enum ConnectionError: Error {
 }
 ```
 
-重连策略：
+重连策略（已实现，细节见 phase-2 §5.14）：
 
-- `NWPathMonitor` 监听网络变化；
-- `NSWorkspace.didWakeNotification` 监听唤醒；
-- 定期（如 30 s）`ssh -S <socket> -O check`；
-- master 失效：停止 sshfs（如果还在）→ 重启 master → 重新挂载；
-- sshfs 失效但 master 正常：重启 sshfs；
-- 指数退避，避免风暴；用户手动断开后不自动重连。
+- `desired: Set<UUID>` 记录"用户想要挂载"的连接；手动断开、拒绝主机密钥、退出应用时移除，
+  所有自动恢复只处理这个集合；
+- `NWPathMonitor` 在网络回到 `.satisfied` 时回调；`NSWorkspace.didWakeNotification` 监听唤醒；
+  两者共用 2 秒防抖；
+- 定期（30 s）健康检查：`engine.isRunning` 看 sshfs；`ssh -S <socket> -O check` 看 master
+  （后台线程，master 连续两拍失败才重建）；
+- sshfs 退出（非用户主动）立即上报，附 sshfs 日志末行；
+- 指数退避 2/4/8/16/32/60 秒，最多 6 次（`ReconnectPolicy`）；手动连接与系统恢复事件
+  重置预算；
+- 重试遇到 `.staleMount` 先定点清理（`clearLeftoverMount`，20 秒窗口）再重连；
+- 用户手动断开后不自动重连。
 
 ### 4.10 AskpassServer / RemoteDriveAskpass
 

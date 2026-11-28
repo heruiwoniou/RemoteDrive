@@ -58,10 +58,11 @@ CLI 的 `mount` 已经改到同一个 `MountEngine` 上，两条路径不会再�
 | 崩溃后重启清理残留挂载/状态 | 已实现（`StaleStateReconciler`，CLI `cleanup` 与 `remotedrive-unmount` 同源）；连接遇到残留挂载时自动定点清理并重连，`umount` 被拒时改用 DiskArbitration（见 §5.12） |
 | 挂载进行中退出（例如密码 sheet 还没填） | 已实现：取消并清理，约 100 ms 退出 |
 | 退出后立刻重启 | 已实现：旧连接被清理，新实例的挂载受保护并自动重试 |
-| 单元测试（swift-testing） | 已实现，60 项（`swift test`） |
+| 单元测试（swift-testing） | 已实现，62 项（`swift test`） |
 | 登录项（SMAppService） | 已实现：偏好设置「通用」页的「登录时启动」开关，`register`/`unregister`、状态文案与 `requiresApproval` 引导（见 §5.9） |
 | 偏好设置窗口 | 已实现：独立「RemoteDrive 设置」窗口（菜单「设置…」/⌘, 与主窗口齿轮按钮），三个标签页——通用（登录项、启动时打开主窗口）、新建连接（默认远端路径、只读、自动连接、断线重连、保活间隔）、高级（打开日志/运行状态目录、恢复默认设置）。值即时写入 `UserDefaults`（`pref.*`），新建连接编辑器据此预填（见 §5.13） |
 | 启动行为 | 已实现：`pref.openMainWindowOnLaunch` 为关时启动只留菜单栏图标；`open`/Finder 再次启动应用会调 `applicationShouldHandleReopen` 打开主窗口 |
+| 断线/唤醒 supervisor | 已实现：监听 sshfs 退出并上报原因（附 sshfs 日志末行）；`NWPathMonitor` + 唤醒通知触发恢复；30 秒健康检查（sshfs 存活 + `ssh -O check` 两拍判定）；指数退避重连 2/4/8/16/32/60 秒、最多 6 次；手动断开不重连（见 §5.14） |
 | Finder Eject 协调 | 未实现（Phase 3） |
 
 ## 4. 验证记录
@@ -79,7 +80,7 @@ VM（macOS 26.6.2，解锁会话）中的自动化结果：
 | 删除连接（右键菜单） | 菜单项「删除」生效，列表与 `connections.json` 同时移除 |
 | Finder 浏览 | `/Volumes/RemoteDrive` 在 Finder 中打开，子目录 `loopback` 可浏览（1 项） |
 | CLI 回归 | `Scripts/vm-phase1-test.sh` 35 项全过 |
-| 单元测试 | `swift test` 60 项全过（Xcode 27.2 许可接受后可用） |
+| 单元测试 | `swift test` 62 项全过（Xcode 27.2 许可接受后可用） |
 | 密码存储（ad-hoc 构建） | 连接 passkey 时不再出现系统授权弹框；密码写入 `Application Support/RemoteDrive/secrets/*.secret`（0600），再次连接静默复用 |
 | 退出清理的 umount 路径 | 构造"sshfs 已死但挂载仍在"的场景，helper 用 `umount -f` 成功清理（见 §5.6） |
 | 登录项开关 | 打开「设置」→ 勾选「登录时启动」：勾选后状态变为 `enabled` 并显示「已启用…」；取消后回到 `notRegistered`（「未启用：登录后需要手动打开 RemoteDrive。」）；退出应用再启动，开关仍为开启，说明 BTM 已持久化 |
@@ -94,6 +95,10 @@ VM（macOS 26.6.2，解锁会话）中的自动化结果：
 | 远端路径 `~/` | 新建连接的远端路径默认 `~/`；CLI `--path "~/"` 解析为 `/Users/macvm` 后挂载，`ls` 看到家目录内容；`--path "~/Downloads"` → `/Users/macvm/Downloads`；`--path "~bob/x"` 被拒绝并提示改用绝对路径或 `~/…` |
 | 只读挂载退出/重启（3 轮） | 同时挂载 loopback（读写）与 home.host（只读，`~/`）：`Scripts/vm-quit-test.sh 3` 全过 —— 等两条子挂载都出现后 SIGTERM，应用 ~0.5 秒退出，子挂载全部消失、卷 detach、run 目录清空、无 helper 残留；重启后两条 autoConnect 连接都自动连上，无 `staleMount` 报错（见 §5.12） |
 | GUI 新建 `~/` 别名连接 | 「添加连接」→ 名称 `tilde-test` → 连接方式「使用 ~/.ssh/config」→ SSH 主机 `rd-loopback`（显示「→ macvm@localhost」）→ 远端路径保持默认 `~/` → 添加后列表显示 `rd-loopback:~/`；点连接后 1 秒内挂载，`ls /Volumes/RemoteDrive/tilde-test` 列出远端家目录（Applications、Desktop、Documents…） |
+| 断线重连（kill sshfs） | 两条连接挂载后 `kill -TERM` loopback 的 sshfs：日志 `session ended loopback status=0: 连接已断开（sshfs 退出码 0）`、`retry loopback #1 in 2s`；退出留下的 FUSE-T 挂载记录让重试先报 `staleMount`，应用定点清理后重连，约 20 秒后日志 `mounted loopback`，新 master/sshfs 起来，`ls` 恢复正常 |
+| 手动断开不重连 | 菜单栏点 loopback（等同「断开」）：`unmount start loopback` → sshfs 被杀后 `umount` 第一次 14 秒被拒、第二次 1.7 秒清掉，共 17 秒；之后 30 秒内没有新 sshfs，也没有重试日志 |
+| ControlMaster 死亡重建 | `kill` home.host 的 `ssh -M`（sshfs 仍在）：两次健康检查（约 35 秒）后日志 `health: master gone for home.host, rebuilding`，应用卸载旧会话并按退避重挂，新 master + sshfs 起来，`ls` 正常 |
+| 网络恢复 | 网络状态回到 `.satisfied` 时日志 `system reachable again: restoring desired connections`，两条连接在 1 秒内重新 `mounted`（唤醒通知与路径变化共用同一条恢复路径） |
 
 尚未自动化的部分：菜单栏状态项菜单（AX 里仍无名字，见 §5.4）、Finder「位置」侧边栏的
 视觉确认（macOS 26 的 Finder 窗口 AX 树不再暴露侧边栏，且 VM 的 ssh 会话没有屏幕录制权限，
@@ -415,6 +420,40 @@ run 目录为空、无残留进程，应用 ~0.5 秒退出；重启后 loopback 
   整体可能超过 40 秒；在这段时间里重启应用，autoConnect 可能连不上。跑
   `Scripts/vm-quit-test.sh` 前先关掉 Finder 窗口。
 
+### 5.14 断线/唤醒 supervisor
+
+Phase 3 的第一块：sshfs 退出不再是"静默变成未连接"，而是上报原因、必要时自动重连。
+实现在 `AppModel` 的 Reconnection 一节，退避规则在 `RemoteDriveCore/ReconnectPolicy.swift`，
+网络/唤醒信号在 `RemoteDriveApp/Supervisor.swift`（`ReachabilityMonitor`）。
+
+- **"用户想要挂载"集合**：`desired: Set<UUID>`。`connect` 加入，`disconnect`、拒绝主机密钥、
+  `shutdown` 移除。重试、唤醒恢复都只处理 `desired` 里的连接，所以手动断开后不会被任何
+  系统事件拉回来。
+- **退出监听**：挂载成功后 `Task.detached { engine.waitUntilExit() }`；回到主线程时先比对
+  `engines[id] === engine`，用户主动断开/退出应用时 engine 已被移除，这些退出直接忽略。
+  上报文案 = `连接已断开（sshfs 退出码 N）` + sshfs 日志最后一行（≤160 字符，避免把整段
+  `-o debug` 日志塞进状态栏）。
+- **退避**：`ReconnectPolicy` 固定 2/4/8/16/32/60 秒，最多 6 次；状态里显示
+  `…；N 秒后重连（第 k/6 次）`，用尽后显示"已自动重连 6 次仍未成功，可手动点「连接」"
+  并停下——服务器真的没了就不该每 60 秒 spawn 一堆 ssh。手动连接和系统恢复事件都会
+  重置预算。
+- **网络/唤醒**：`NWPathMonitor` 只在状态变成 `.satisfied`（且上次不是）时回调，
+  `NSWorkspace.didWakeNotification` 直接回调；两者共用 2 秒防抖（唤醒时通常两条通知前后脚到）。
+  恢复只挑 `reconnect == true`、engine 已不在、且 `MountTable.isMounted` 为假的连接——
+  仍然挂着的连接说明 sshfs 没死，不要动它。
+- **健康检查**：每 30 秒，只检查状态 `.mounted` 的引擎。先看 `engine.isRunning`（纯进程检查，
+  不碰挂载点）；再在后台线程跑 `ssh -O check`。master 连续两拍（约 60 秒）判定死亡才重建，
+  避免刚唤醒、网络还没起来时误杀。重建 = 卸载旧会话（sshfs + master + 挂载）→ 走退避重挂。
+- **重试时也要清残留挂载**：sshfs 被杀后 FUSE-T 的挂载记录会留在 `mount` 里，下一次
+  `mount()` 必然抛 `.staleMount`。最初这段处理只在"用户点连接"时执行，重连路径直接
+  重新排队，结果 6 次重试全部撞在残留挂载上、耗尽预算，还留下一个死挂载。现在
+  `.staleMount` 一律走 `recoverStaleMount`（`clearLeftoverMount`，20 秒清理窗口，
+  状态显示「正在清理残留挂载…」），清理成功后以 `retrying: true` 再连一次。
+- 健康检查与退出监听都不允许在死挂载上做 `stat`/`readdir`：只看进程、`MountTable`、
+  日志文件（§3 不变量）。
+- `-O check` 每次要 spawn 一个 ssh，所以只在后台线程、30 秒一次；它失败时不要立刻
+  认为连接坏了，见上面的两拍规则。
+
 ## 6. 已知差距
 
 - **登录项**：已接 `SMAppService`（见 §5.9）；"登录后自动启动"这一条还需要人工注销验证。
@@ -427,6 +466,9 @@ run 目录为空、无残留进程，应用 ~0.5 秒退出；重启后 loopback 
 - **退出后立刻重启**：新实例会重试被旧实例占用的连接，连接遇到残留挂载会自动定点清理
   （`clearLeftoverMount` + DiskArbitration，见 §5.12）；目前只重连一次，清理窗口 20 秒，
   极端情况下仍需再点一次「连接」。
+- **自动重连的边界**：只对勾选「断线重连」的连接生效；最多 6 次（约 2 分钟），用尽后需要手动
+  点「连接」。健康检查 30 秒一轮，master 要连续两拍才重建，最坏情况下挂载会先卡住一分钟左右；
+  这期间访问死挂载仍可能阻塞（FUSE-T 的行为，应用内无法规避）。
 - **Finder Eject**：在 Finder 里弹出 `RemoteDrive` 或某个子挂载仍会报 "couldn't be ejected
   because the Finder is using it"（Finder 自己正浏览该卷）。现阶段请用应用里的「全部断开」
   或直接退出应用；Phase 3 用 DiskArbitration 的 `DADiskEject` 接管 Finder 的弹出请求。

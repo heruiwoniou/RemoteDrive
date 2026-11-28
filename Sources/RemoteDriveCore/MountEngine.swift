@@ -98,6 +98,33 @@ public final class MountEngine {
         session?.pid
     }
 
+    /// sshfs is still running. Cheap (no process spawn); used by the app's
+    /// health check to catch a session that ended without the exit monitor.
+    public var isRunning: Bool {
+        session?.isRunning ?? false
+    }
+
+    /// Asks the ControlMaster whether it is still alive. Spawns `ssh -O check`,
+    /// so call it off the main thread.
+    public func masterIsRunning() -> Bool {
+        stateLock.lock()
+        let master = self.master
+        stateLock.unlock()
+        return master?.check() ?? false
+    }
+
+    /// Tail of the sshfs log, for explaining why a session ended. Reads the log
+    /// file only; never touches the mount point.
+    public func sshfsLogTail(limit: Int = 600) -> String {
+        guard let data = try? Data(
+            contentsOf: RemoteDrivePaths.sshfsLog(for: connection.name)
+        ), !data.isEmpty
+        else { return "" }
+        let text = String(decoding: data, as: UTF8.self)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > limit ? String(trimmed.suffix(limit)) : trimmed
+    }
+
     /// Runs the full mount flow. On error everything started so far is
     /// unwound, so a failed attempt leaves no processes or sockets behind.
     public func mount(
