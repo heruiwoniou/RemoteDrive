@@ -1,7 +1,7 @@
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("重连退避")
+@Suite("Reconnect backoff")
 struct ReconnectPolicyTests {
     @Test func delaysGrowThenCap() {
         #expect(ReconnectPolicy.delay(forAttempt: 0) == 2)

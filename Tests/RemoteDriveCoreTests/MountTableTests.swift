@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("挂载表路径归一化")
+@Suite("Mount table path normalization")
 struct MountTableTests {
     @Test func normalizesLexically() {
         #expect(MountTable.standardizedPath("/Volumes/RemoteDrive/") == "/Volumes/RemoteDrive")

@@ -1,32 +1,32 @@
-# RemoteDrive 架构设计
+# RemoteDrive Architecture Design
 
-> 目标：在 macOS 上提供一个菜单栏应用，把所有 SSH/SFTP 远端目录挂载到 Finder 中一个名为 **RemoteDrive** 的位置下。Finder 侧边栏只能看到 `RemoteDrive` 一个卷，所有连接以子目录形式出现。
+> Goal: provide a menu-bar app on macOS that mounts all SSH/SFTP remote directories under a single location in Finder called **RemoteDrive**. The Finder sidebar shows only one volume, `RemoteDrive`; all connections appear as subdirectories.
 
-## 1. 产品约束
+## 1. Product Constraints
 
-- 安装后，Finder 侧边栏「位置」中必须出现 `RemoteDrive`。
-- 所有连接必须位于 `/Volumes/RemoteDrive/<连接名>`。
-- 连接子目录不能作为独立卷出现在 Finder 侧边栏。
-- 支持密码、SSH key、keyboard-interactive 认证；密码存入 Keychain。
-- 支持断线重连、睡眠唤醒、登录自启动。
-- 应用不能上 Mac App Store（需要启动外部 `sshfs`、挂载卷、非沙盒）。
-- 目标系统：macOS 13+（`SMAppService`）；优先 arm64，Intel 视 FUSE-T 支持情况。
+- After installation, `RemoteDrive` must appear under 「位置」 (Locations) in the Finder sidebar.
+- All connections must live at `/Volumes/RemoteDrive/<connection name>`.
+- Connection subdirectories must not appear as standalone volumes in the Finder sidebar.
+- Support password, SSH key, and keyboard-interactive authentication; passwords are stored in the Keychain.
+- Support reconnect after disconnect, wake from sleep, and launch at login.
+- The app cannot be distributed on the Mac App Store (it needs to launch an external `sshfs`, mount volumes, and be non-sandboxed).
+- Target systems: macOS 13+ (`SMAppService`); arm64 first, Intel depending on FUSE-T support.
 
-## 2. 关键决策
+## 2. Key Decisions
 
-| 决策 | 选择 | 理由 |
+| Decision | Choice | Rationale |
 |---|---|---|
-| Finder 中的卷 | APFS sparsebundle，卷名 `RemoteDrive` | 普通用户可创建/挂载；自动出现在 Finder Locations；无需 root；Phase 0 已验证 |
-| 子挂载 | sshfs + `-o nobrowse` | 子挂载不进入 Finder Locations；Finder 可正常浏览 |
-| FUSE 后端 | FUSE-T 1.2.9（MVP） | kext-free、安装相对简单；Phase 0 已验证 |
-| 认证方式 | SSH ControlMaster 预认证 + sshfs 复用 | FUSE-T sshfs 在认证失败/坏路径时会卡死；ControlMaster 可干净失败 |
-| 运行时权限 | 无 root | sparsebundle 和 FUSE-T NFS 挂载都是用户级；只有安装 FUSE-T 需要管理员 |
-| 沙盒 | 关闭 | 沙盒无法启动 `/usr/local/bin/sshfs` 和挂载卷 |
-| 分发 | Developer ID + 公证，站外分发 | 非沙盒；App Store 不允许 |
-| File Provider | 不采用 | 复制模型、无 POSIX 挂载、无 shell，和 SFTP 语义不匹配 |
-| FSKit | 后续演进 | macOS 15.4+ 的用户态文件系统；可替代 FUSE-T + sparsebundle，但工作量大 |
+| Volume in Finder | APFS sparsebundle, volume name `RemoteDrive` | Regular users can create/mount it; appears automatically in Finder Locations; no root required; validated in Phase 0 |
+| Sub-mount | sshfs + `-o nobrowse` | Sub-mounts do not enter Finder Locations; Finder can still browse them normally |
+| FUSE backend | FUSE-T 1.2.9 (MVP) | kext-free, relatively simple to install; validated in Phase 0 |
+| Authentication | SSH ControlMaster pre-authentication + sshfs reuse | FUSE-T sshfs hangs on authentication failure/bad paths; ControlMaster can fail cleanly |
+| Runtime privileges | No root | Both sparsebundle and FUSE-T NFS mounts are user-level; only installing FUSE-T requires admin |
+| Sandbox | Off | A sandbox cannot launch `/usr/local/bin/sshfs` or mount volumes |
+| Distribution | Developer ID + notarization, outside the App Store | Non-sandboxed; the App Store does not allow it |
+| File Provider | Not adopted | Copy model, no POSIX mount, no shell — does not match SFTP semantics |
+| FSKit | Future evolution | User-space file system on macOS 15.4+; can replace FUSE-T + sparsebundle, but a large amount of work |
 
-## 3. 总体架构
+## 3. Overall Architecture
 
 ```text
 Finder
@@ -40,33 +40,33 @@ RemoteDrive.app (menu bar + main window)
 ├── App/UI
 │   ├── MenuBarController (NSStatusItem)
 │   ├── ConnectionListView / ConnectionEditor (SwiftUI)
-│   ├── PreferencesView / PreferencesModel (设置窗口：通用 / 新建连接 / 高级)
-│   ├── Supervisor (ReachabilityMonitor：NWPathMonitor + 唤醒通知)
-│   ├── VolumeEjectCoordinator (DiskArbitration approval：Finder 弹出协调)
-│   ├── SetupWizard (FUSE-T/sshfs 检测与安装引导)
+│   ├── PreferencesView / PreferencesModel (settings window: 通用 (General) / 新建连接 (New Connection) / 高级 (Advanced))
+│   ├── Supervisor (ReachabilityMonitor: NWPathMonitor + wake notification)
+│   ├── VolumeEjectCoordinator (DiskArbitration approval: Finder eject coordination)
+│   ├── SetupWizard (FUSE-T/sshfs detection and install guidance)
 │   └── HostKeySheet / DiagnosticsView
 ├── Core (RemoteDriveCore)
-│   ├── ConnectionStore          // 连接元数据，JSON
-│   ├── Preferences              // 全局偏好（UserDefaults pref.*），新连接的默认值
+│   ├── ConnectionStore          // connection metadata, JSON
+│   ├── Preferences              // global preferences (UserDefaults pref.*), defaults for new connections
 │   ├── CredentialStore          // Keychain
 │   ├── SparsebundleManager      // hdiutil create/attach/detach
 │   ├── VolumeMonitor            // getmntinfo / statfs
 │   ├── HostKeyStore             // app-managed known_hosts + ssh-keyscan
 │   ├── SSHMaster                // ssh -M -S -N -f
 │   ├── SSHFSSession             // sshfs -f + ControlPath
-│   ├── ConnectionSupervisor     // 状态机、超时、重连
-│   ├── ReconnectPolicy          // 退避表：2/4/8/16/32/60 秒，最多 6 次
-│   ├── VolumeEjectPolicy        // 弹出 approval 的判定与文案
-│   ├── CleanupService           // SIGTERM / umount -f / helper 清理
-│   ├── DiskArbitrationUnmount   // umount 被拒时的 DADiskUnmount 兜底（独立线程 + 超时）
-│   └── Diagnostics              // os.Logger + 文件日志
+│   ├── ConnectionSupervisor     // state machine, timeouts, reconnect
+│   ├── ReconnectPolicy          // backoff table: 2/4/8/16/32/60 seconds, at most 6 attempts
+│   ├── VolumeEjectPolicy        // eject approval decisions and copy
+│   ├── CleanupService           // SIGTERM / umount -f / helper cleanup
+│   ├── DiskArbitrationUnmount   // DADiskUnmount fallback when umount is refused (dedicated thread + timeout)
+│   └── Diagnostics              // os.Logger + file logging
 └── Helpers
-    └── RemoteDriveAskpass       // SSH_ASKPASS 辅助程序
+    └── RemoteDriveAskpass       // SSH_ASKPASS helper
         ↕ Unix socket (0600, peer UID check)
         AskpassServer (in app)
 ```
 
-### 3.1 数据流：连接
+### 3.1 Data Flow: Connect
 
 ```text
 User clicks Connect
@@ -81,7 +81,7 @@ User clicks Connect
   → state = .mounted
 ```
 
-### 3.2 数据流：断开
+### 3.2 Data Flow: Disconnect
 
 ```text
 User clicks Disconnect
@@ -94,7 +94,7 @@ User clicks Disconnect
   → state = .disconnected
 ```
 
-### 3.3 数据流：退出应用
+### 3.3 Data Flow: Quitting the App
 
 ```text
 Disconnect all connections (parallel, bounded)
@@ -103,31 +103,31 @@ Disconnect all connections (parallel, bounded)
   → stop login item? (no; login item stays registered)
 ```
 
-## 4. 核心组件
+## 4. Core Components
 
 ### 4.1 SparsebundleManager
 
-职责：
+Responsibilities:
 
-- 首次启动创建 sparsebundle：`~/Library/Application Support/RemoteDrive/RemoteDrive.sparsebundle`，APFS，卷名 `RemoteDrive`，上限 1 GB。
-- 启动时 attach：`hdiutil attach <path> -noautoopen`（**不加** `-nobrowse`）。
-- 解析 attach 输出，确认挂载点正好是 `/Volumes/RemoteDrive`。
-- 检测卷名冲突：如果已存在同名卷，`hdiutil` 会挂到 `/Volumes/RemoteDrive 1`；此时 detach 并报错 `volumeNameConflict`。
-- 退出时 detach，必须等所有子挂载卸载完成。
-- 根目录写 `.metadata_never_index`，减少 Spotlight 索引；可选 `tmutil addexclusion`。
+- Create the sparsebundle on first launch: `~/Library/Application Support/RemoteDrive/RemoteDrive.sparsebundle`, APFS, volume name `RemoteDrive`, 1 GB cap.
+- Attach at launch: `hdiutil attach <path> -noautoopen` (**without** `-nobrowse`).
+- Parse the attach output and confirm that the mount point is exactly `/Volumes/RemoteDrive`.
+- Detect volume name conflicts: if a volume with the same name already exists, `hdiutil` mounts it at `/Volumes/RemoteDrive 1`; in that case, detach and report `volumeNameConflict`.
+- Detach on quit, and wait until all sub-mounts have finished unmounting.
+- Write `.metadata_never_index` at the root to reduce Spotlight indexing; optionally `tmutil addexclusion`.
 
-不做的事：不在 sparsebundle 里存远端数据；它只承载挂载点目录和少量元数据。
+What it does not do: it does not store remote data in the sparsebundle; the sparsebundle only carries the mount-point directories and a small amount of metadata.
 
 ### 4.2 ConnectionStore
 
-连接模型：
+Connection model:
 
 ```swift
 struct Connection: Codable, Identifiable, Sendable {
     let id: UUID
-    var name: String                 // 显示名，也是 Finder 子目录名
+    var name: String                 // display name, also the Finder subdirectory name
     var host: String
-    var sshConfigAlias: String?      // 有值时用 ~/.ssh/config 的主机别名连接
+    var sshConfigAlias: String?      // when set, connect using the host alias from ~/.ssh/config
     var port: Int                    // default 22
     var username: String
     var remotePath: String
@@ -141,44 +141,44 @@ struct Connection: Codable, Identifiable, Sendable {
 }
 ```
 
-`sshConfigAlias` 存在时，`host/port/username` 只是 `ssh -G` 解析出来的展示值，
-真正连的是别名本身（ProxyJump/Include 由 ssh 处理），见
-[phase-2-app.md §5.10](phase-2-app.md)。字段是 optional，旧版 `connections.json`
-无需迁移。
+When `sshConfigAlias` is present, `host/port/username` are only display values resolved by `ssh -G`;
+the alias itself is what actually gets connected (ProxyJump/Include handled by ssh), see
+[phase-2-app.md §5.10](phase-2-app.md). The field is optional, so older `connections.json`
+files need no migration.
 
-存储：`~/Library/Application Support/RemoteDrive/connections.json`，原子写入（写临时文件 + rename），文件权限 0600。
+Storage: `~/Library/Application Support/RemoteDrive/connections.json`, atomic writes (write a temp file + rename), file permissions 0600.
 
-名称规则：
+Name rules:
 
-- Unicode NFC；
-- 禁止 `/`、`:`、NUL；把 `/` 和 `:` 替换为 `-`；
-- 去掉首尾空白和点；
-- 禁止空、`.`、`..`；
-- 最大 64 字符；
-- 目录名去重：`name`、`name (2)`、`name (3)`；
-- 重命名时只改显示名；如果已挂载，提示先断开。
+- Unicode NFC;
+- Reject `/`, `:`, NUL; replace `/` and `:` with `-`;
+- Strip leading/trailing whitespace and dots;
+- Reject empty, `.`, `..`;
+- Maximum 64 characters;
+- Directory name deduplication: `name`, `name (2)`, `name (3)`;
+- Renaming only changes the display name; if mounted, prompt the user to disconnect first.
 
 ### 4.3 CredentialStore
 
-- Keychain service：`com.remotedrive.credentials`；
-- account：`<connection-uuid>`；密码、key passphrase 分开存（`password` / `passphrase`）；
-- 使用登录钥匙串（非 data protection keychain 的兼容路径），以便登录自启动时无需用户在场；
-- 不把密码写进 JSON、日志、崩溃报告；
-- askpass 只在内存中短暂持有密码，使用后清零缓冲区。
+- Keychain service: `com.remotedrive.credentials`;
+- account: `<connection-uuid>`; passwords and key passphrases are stored separately (`password` / `passphrase`);
+- Use the login keychain (the compatibility path rather than the data protection keychain) so that launch at login works without the user present;
+- Do not write passwords into JSON, logs, or crash reports;
+- askpass holds the password in memory only briefly and zeroes the buffer after use.
 
 ### 4.4 HostKeyStore
 
-- 文件：`~/Library/Application Support/RemoteDrive/known_hosts`，0600；
-- 首次连接：`ssh-keyscan -T 5 -p <port> <host>`，收集 RSA/ECDSA/ED25519；
-- `ssh-keygen -lf` 计算 SHA256 指纹；
-- UI 展示 host、port、key type、fingerprint；用户确认后追加到 known_hosts；
-- 已知 host key 变化：红色警告，默认拒绝；提供「替换并继续」但明确提示 MITM 风险；
-- 之后所有 `ssh`/`sshfs` 都使用 `StrictHostKeyChecking=yes` + 该 known_hosts；
-- 注意默认端口 22 的条目是 `host`，非 22 端口是 `[host]:port`。
+- File: `~/Library/Application Support/RemoteDrive/known_hosts`, 0600;
+- First connection: `ssh-keyscan -T 5 -p <port> <host>`, collecting RSA/ECDSA/ED25519;
+- `ssh-keygen -lf` computes the SHA256 fingerprint;
+- The UI shows host, port, key type, and fingerprint; after the user confirms, append them to known_hosts;
+- Known host key change: red warning, rejected by default; offer 「替换并继续」 (Replace and Continue) but clearly warn about MITM risk;
+- All subsequent `ssh`/`sshfs` use `StrictHostKeyChecking=yes` + that known_hosts;
+- Note that entries use `host` for the default port 22 and `[host]:port` for non-22 ports.
 
 ### 4.5 SSHMaster
 
-启动命令（密码认证示例）：
+Launch command (password authentication example):
 
 ```text
 ssh -M -S <socket> -N -f
@@ -195,7 +195,7 @@ ssh -M -S <socket> -N -f
     <user>@<host>
 ```
 
-环境：
+Environment:
 
 ```text
 DISPLAY=NONE
@@ -204,7 +204,7 @@ SSH_ASKPASS_REQUIRE=force
 REMOTEDRIVE_ASKPASS_TOKEN=<random UUID>
 ```
 
-key 认证：
+key authentication:
 
 ```text
 -i <key path>
@@ -212,18 +212,18 @@ key 认证：
 -o PreferredAuthentications=publickey
 ```
 
-如果 key 有 passphrase，askpass 会收到 `Enter passphrase for key '...':`，应用按 token 找到对应 Keychain 条目返回。
+If the key has a passphrase, askpass receives `Enter passphrase for key '...':`, and the app looks up the corresponding Keychain entry by token and returns it.
 
-master 生命周期：
+master lifecycle:
 
-- 每个连接一个 master（MVP）；后续可按 `(host, port, user, auth identity)` 共享；
-- `ControlPersist=yes` 让 master 在最后一个 session 结束后保持；
-- 断开连接时显式 `ssh -S <socket> -O exit <user>@<host>`；
-- 应用退出时退出所有 master。
+- One master per connection (MVP); later, masters could be shared by `(host, port, user, auth identity)`;
+- `ControlPersist=yes` keeps the master alive after the last session ends;
+- On disconnect, explicitly run `ssh -S <socket> -O exit <user>@<host>`;
+- On quit, exit all masters.
 
 ### 4.6 SSHFSSession
 
-启动命令：
+Launch command:
 
 ```text
 /usr/local/bin/sshfs -f
@@ -241,50 +241,50 @@ master 生命周期：
     /Volumes/RemoteDrive/<name>
 ```
 
-要点：
+Key points:
 
-- **不传认证选项**给 sshfs；认证由 master 完成；
-- `BatchMode=yes` 保证 sshfs 不会尝试交互；
-- `-f` 让 sshfs 保持前台，应用通过 `Process` 持有生命周期；
-- stderr 重定向到日志管道，保留错误信息；
-- 不使用 shell，`Process.arguments` 直接传 argv；
-- 如果 FUSE-T 缺失或 sshfs 不存在，启动前返回 `fuseMissing`/`sshfsMissing`。
+- **Do not pass authentication options** to sshfs; authentication is handled by the master;
+- `BatchMode=yes` ensures sshfs never attempts interaction;
+- `-f` keeps sshfs in the foreground, and the app holds its lifecycle via `Process`;
+- Redirect stderr to the log pipe to preserve error messages;
+- No shell is used; argv is passed directly via `Process.arguments`;
+- If FUSE-T is missing or sshfs does not exist, return `fuseMissing`/`sshfsMissing` before launching.
 
-### 4.7 VolumeMonitor / 就绪检测
+### 4.7 VolumeMonitor / Readiness Detection
 
-- 使用 `getmntinfo`（或 `statfs`）获取挂载表；
-- 比较标准化后的 `f_mntonname` 与 `/Volumes/RemoteDrive/<name>`；
-- 不要解析 `mount` 命令文本（空格/转义不可靠）；
-- 轮询间隔 100 ms，超时 10 s；
-- 挂载出现后再做一次轻量 `opendir`/`readdir` 检查，放在后台队列并带超时，避免 stale mount 阻塞主线程；
-- 如果超时：进入清理流程，报 `mountTimeout`。
+- Use `getmntinfo` (or `statfs`) to read the mount table;
+- Compare the normalized `f_mntonname` with `/Volumes/RemoteDrive/<name>`;
+- Do not parse the text output of the `mount` command (spaces/escaping are unreliable);
+- Poll interval 100 ms, timeout 10 s;
+- After the mount appears, do one lightweight `opendir`/`readdir` check on a background queue with a timeout, to avoid a stale mount blocking the main thread;
+- If it times out: enter the cleanup flow and report `mountTimeout`.
 
 ### 4.8 CleanupService
 
-固定顺序：
+Fixed order:
 
-1. `SIGTERM` sshfs；
-2. 最多等 5 秒；
-3. 仍在则 `SIGKILL` sshfs；
-4. 查找 `go-nfsv4 --volname <name>`（按 token 匹配，只读挂载的 `-r` 夹在中间也能命中），`SIGTERM`；
-5. 如果 mount table 里仍有该挂载点，执行 `/sbin/umount -f <mountpoint>`；
-6. `umount` 被拒（死挂载上返回 EPERM）时，改用 DiskArbitration 的 `DADiskUnmount(force)`，
-   由 `diskarbitrationd` 以特权卸载；该调用放在独立线程并带超时，且不得在其中调用会 `stat`
-   的 Foundation API（`URL(fileURLWithPath:)` 在死挂载上会永久阻塞）；
-7. `ssh -S <socket> -O exit`；
-8. 删除空的挂载点目录：`rmdir(2)` 放在后台队列执行、最多等 3 秒（同一路径去重）。死挂载上
-   `rmdir` 本身也可能阻塞在内核里，不能同步调用。
+1. `SIGTERM` sshfs;
+2. Wait up to 5 seconds;
+3. If still alive, `SIGKILL` sshfs;
+4. Find `go-nfsv4 --volname <name>` (match by token, so the `-r` of a read-only mount in between still matches), `SIGTERM`;
+5. If that mount point is still in the mount table, run `/sbin/umount -f <mountpoint>`;
+6. When `umount` is refused (returns EPERM on a dead mount), fall back to DiskArbitration's `DADiskUnmount(force)`,
+   with `diskarbitrationd` unmounting with privileges; run this call on a separate thread with a timeout, and do not call
+   Foundation APIs that `stat` inside it (`URL(fileURLWithPath:)` blocks forever on a dead mount);
+7. `ssh -S <socket> -O exit`;
+8. Remove the empty mount point directory: run `rmdir(2)` on a background queue and wait at most 3 seconds (dedupe by path). On a dead mount,
+   `rmdir` itself may also block inside the kernel, so it must not be called synchronously.
 
-注意：
+Notes:
 
-- 不对 `go-nfsv4` 发 SIGKILL（会导致 stale NFS mount）；
-- 退出 helper 与新实例串行：helper 在每步破坏性操作前重读 `app.pid`，发现别的活实例就中止
-  （`aborted=newer-instance`）；应用启动时先等旧的 helper 退出（最多 15 秒）再 attach/挂载；- `diskutil unmount force` 只作为最后手段，并且必须在后台/带超时执行；Phase 0 中它曾在 stale mount 上卡在 `U` 状态；
-- 清理流程本身要可重入、幂等。
+- Do not send SIGKILL to `go-nfsv4` (it causes a stale NFS mount);
+- The exiting helper is serialized with a new instance: before each destructive step the helper re-reads `app.pid` and aborts
+  if it finds another live instance (`aborted=newer-instance`); at launch the app first waits for the old helper to exit (up to 15 seconds) before attach/mount; - `diskutil unmount force` is only a last resort and must run in the background/with a timeout; in Phase 0 it once got stuck in the `U` state on a stale mount;
+- The cleanup flow itself must be reentrant and idempotent.
 
 ### 4.9 ConnectionSupervisor
 
-状态机：
+State machine:
 
 ```text
 .disconnected
@@ -294,10 +294,10 @@ master 生命周期：
   → .unmounting
   → .disconnected
 
-任何阶段失败 → .failed(reason) → 清理 → .disconnected
+Failure at any stage → .failed(reason) → cleanup → .disconnected
 ```
 
-错误类型：
+Error types:
 
 ```swift
 enum ConnectionError: Error {
@@ -318,177 +318,177 @@ enum ConnectionError: Error {
 }
 ```
 
-重连策略（已实现，细节见 phase-2 §5.14）：
+Reconnect policy (implemented; details in phase-2 §5.14):
 
-- `desired: Set<UUID>` 记录"用户想要挂载"的连接；手动断开、拒绝主机密钥、退出应用时移除，
-  所有自动恢复只处理这个集合；
-- `NWPathMonitor` 在网络回到 `.satisfied` 时回调；`NSWorkspace.didWakeNotification` 监听唤醒；
-  两者共用 2 秒防抖；
-- 定期（30 s）健康检查：`engine.isRunning` 看 sshfs；`ssh -S <socket> -O check` 看 master
-  （后台线程，master 连续两拍失败才重建）；
-- sshfs 退出（非用户主动）立即上报，附 sshfs 日志末行；
-- 指数退避 2/4/8/16/32/60 秒，最多 6 次（`ReconnectPolicy`）；手动连接与系统恢复事件
-  重置预算；
-- 重试遇到 `.staleMount` 先定点清理（`clearLeftoverMount`，20 秒窗口）再重连；
-- 用户手动断开后不自动重连。
+- `desired: Set<UUID>` records the connections the user wants mounted; entries are removed on manual disconnect, rejected host key, or app quit,
+  and all automatic recovery only operates on this set;
+- `NWPathMonitor` fires when the network returns to `.satisfied`; `NSWorkspace.didWakeNotification` listens for wake;
+  both share a 2-second debounce;
+- Periodic (30 s) health check: `engine.isRunning` for sshfs; `ssh -S <socket> -O check` for the master
+  (background thread; the master is rebuilt only after two consecutive failed checks);
+- An sshfs exit (not user-initiated) is reported immediately, with the last line of the sshfs log;
+- Exponential backoff 2/4/8/16/32/60 seconds, at most 6 attempts (`ReconnectPolicy`); manual connects and system-recovery events
+  reset the budget;
+- If a retry hits `.staleMount`, do a targeted cleanup first (`clearLeftoverMount`, 20-second window), then reconnect;
+- No automatic reconnect after the user disconnects manually.
 
 ### 4.10 AskpassServer / RemoteDriveAskpass
 
-- app 启动时在 `~/Library/Application Support/RemoteDrive/askpass.sock` 监听，权限 0600；
-- helper 通过 `SSH_ASKPASS` 被 OpenSSH 调用，参数是 prompt；
-- helper 从环境读取 `REMOTEDRIVE_ASKPASS_TOKEN` 和 socket 路径；
-- 协议（固定宽度，避免原 sshfs-gui 的 64 位长度 bug）：
+- At app launch, listen on `~/Library/Application Support/RemoteDrive/askpass.sock`, permissions 0600;
+- The helper is invoked by OpenSSH via `SSH_ASKPASS`, with the prompt as the argument;
+- The helper reads `REMOTEDRIVE_ASKPASS_TOKEN` and the socket path from the environment;
+- Protocol (fixed width, avoiding the 64-bit length bug of the original sshfs-gui):
 
 ```text
 helper → app:  magic "RDAP" (4) | version (1) | tokenLen (2, BE) | token | promptLen (4, BE) | promptUTF8
 app → helper:  status (1) | secretLen (4, BE) | secretUTF8
 ```
 
-- app 用 `getpeereid` 校验对端 UID 与当前用户一致；
-- 超时 60 s；用户取消返回 status=1；
-- helper 把 secret 写到 stdout 后立即清零内存；
-- 只支持密码/passphrase；host key 由 HostKeyStore 预检，不走 askpass。
+- The app uses `getpeereid` to verify that the peer UID matches the current user;
+- Timeout 60 s; user cancel returns status=1;
+- The helper writes the secret to stdout and then immediately zeroes memory;
+- Only passwords/passphrase are supported; host keys are preflighted by HostKeyStore and do not go through askpass.
 
-## 5. Finder 与卷管理
+## 5. Finder and Volume Management
 
-### 5.1 为什么用 sparsebundle
+### 5.1 Why a Sparsebundle
 
-- Finder 的「位置」只显示卷；普通目录不会出现。
-- File Provider 的 `~/Library/CloudStorage` 域不适合 SFTP：复制模型、opaque IDs、无 POSIX、无 shell。
-- sparsebundle 是用户级可挂载的 APFS 卷，卷名即 Finder 显示名。
-- 子挂载用 `nobrowse` 隐藏，Finder 只看到父卷。
+- Finder's 「位置」 only shows volumes; ordinary directories do not appear.
+- File Provider's `~/Library/CloudStorage` domain is unsuitable for SFTP: copy model, opaque IDs, no POSIX, no shell.
+- A sparsebundle is a user-level mountable APFS volume, and the volume name is the Finder display name.
+- Sub-mounts are hidden with `nobrowse`, so Finder sees only the parent volume.
 
-### 5.2 卷名冲突
+### 5.2 Volume Name Conflicts
 
-如果系统已有 `RemoteDrive` 卷：
+If the system already has a `RemoteDrive` volume:
 
-- `hdiutil attach` 可能挂到 `/Volumes/RemoteDrive 1`；
-- 应用检测实际挂载点 ≠ `/Volumes/RemoteDrive`，立即 detach 并报错；
-- 提示用户推出同名卷后重试；
-- 不使用随机卷名，因为产品要求固定名称。
+- `hdiutil attach` may mount it at `/Volumes/RemoteDrive 1`;
+- The app detects that the actual mount point ≠ `/Volumes/RemoteDrive`, detaches immediately, and reports an error;
+- Prompt the user to eject the same-named volume and retry;
+- Do not use a random volume name, because the product requires a fixed name.
 
-### 5.3 Eject 行为
+### 5.3 Eject Behavior
 
-- 子挂载活动时，Finder 的 Eject 会失败（Resource busy）；
-- 已实现（phase-2 §5.15）：`VolumeEjectCoordinator` 注册 DiskArbitration 的
-  unmount/eject approval。父卷还有子挂载时返回中文 dissenter，并让应用自动「全部断开」；
-  用户第二次弹出时子挂载已清空，approval 通过，卷正常卸载/弹出；
-- 应用退出时总是先卸载子挂载，再 detach 父卷（coordinator 在 helper 启动前停用）。
+- While sub-mounts are active, Finder's Eject fails (Resource busy);
+- Implemented (phase-2 §5.15): `VolumeEjectCoordinator` registers DiskArbitration's
+  unmount/eject approval. When the parent volume still has sub-mounts, it returns a dissenter (in Chinese) and makes the app automatically 「全部断开」 (Disconnect All);
+  on the user's second eject attempt the sub-mounts are already cleared, the approval passes, and the volume unmounts/ejects normally;
+- On quit, the app always unmounts the sub-mounts first and then detaches the parent volume (the coordinator is deactivated before the helper starts).
 
-### 5.4 挂载点目录
+### 5.4 Mount Point Directories
 
-- 连接时创建 `/Volumes/RemoteDrive/<name>`，权限 0700；
-- 如果目录已存在且非空（忽略 `.DS_Store`），拒绝挂载并提示；
-- 断开后如果目录为空则删除；如果用户在里面放了本地文件，保留并警告；
-- 不要挂载到隐藏目录（会看不到连接名），也不要用 UUID 目录名。
+- On connect, create `/Volumes/RemoteDrive/<name>` with permissions 0700;
+- If the directory already exists and is non-empty (ignoring `.DS_Store`), refuse to mount and show a prompt;
+- After disconnect, delete the directory if it is empty; if the user put local files in it, keep it and warn;
+- Do not mount into a hidden directory (the connection name would be invisible), and do not use UUID directory names.
 
-## 6. 安全设计
+## 6. Security Design
 
-- **非沙盒、Hardened Runtime、Developer ID 签名、公证**；app、askpass helper、任何内置二进制都要签名。
-- **无 root 运行时**；只有安装 FUSE-T/sshfs 需要管理员。
-- **Keychain** 存密码/passphrase；不落 JSON/日志。
-- **known_hosts 应用自管**；默认 `StrictHostKeyChecking=yes`；host key 变更默认拒绝。
-- **argv 不经过 shell**；远端路径用严格的 POSIX single-quote 转义后再传给 `ssh`，或使用 SFTP stat 预检。
-- **askpass socket** 0600 + peer UID 校验 + 随机 token。
-- **日志脱敏**：不记录密码、passphrase、key 内容；host/user 可选脱敏。
-- **FUSE 挂载选项**：FUSE-T 已带 `nodev,nosuid`；不启用 `allow_other`。
-- **只读模式**：连接可标记 read-only，sshfs 侧可考虑 `-o ro`（需验证 FUSE-T 支持）。
+- **Non-sandboxed, Hardened Runtime, Developer ID signed, notarized**; the app, the askpass helper, and any bundled binaries must all be signed.
+- **No root at runtime**; only installing FUSE-T/sshfs requires admin.
+- **Keychain** stores passwords/passphrase; never written to JSON/logs.
+- **known_hosts is app-managed**; `StrictHostKeyChecking=yes` by default; host key changes are rejected by default.
+- **argv never goes through a shell**; escape remote paths with strict POSIX single quotes before passing them to `ssh`, or use an SFTP stat preflight.
+- **askpass socket** 0600 + peer UID check + random token.
+- **Log redaction**: never log passwords, passphrases, or key contents; host/user may optionally be redacted.
+- **FUSE mount options**: FUSE-T already includes `nodev,nosuid`; do not enable `allow_other`.
+- **Read-only mode**: a connection can be marked read-only; on the sshfs side consider `-o ro` (FUSE-T support needs verification).
 
-## 7. 打包与分发
+## 7. Packaging and Distribution
 
-### 7.1 运行时依赖
+### 7.1 Runtime Dependencies
 
-FUSE-T 是系统级依赖：
+FUSE-T is a system-level dependency:
 
 - `/Library/Application Support/fuse-t/`
 - `/Library/Frameworks/fuse_t.framework`
 - `/usr/local/bin/sshfs`
 
-MVP 两种方案：
+Two MVP options:
 
-1. **引导安装**：应用检测缺失，展示安装向导，下载/打开官方 pkg，用户输入管理员密码。实现简单，但体验一般。
-2. **统一安装包**：RemoteDrive.pkg 内置 FUSE-T + sshfs pkg，postinstall 调用 `installer`；一次管理员授权完成。体验最好，但需要处理 FUSE-T 许可和 pkg 嵌套。
+1. **Guided installation**: the app detects what is missing, shows the setup wizard, downloads/opens the official pkg, and the user enters the admin password. Simple to implement, but a mediocre experience.
+2. **Unified installer**: RemoteDrive.pkg bundles the FUSE-T + sshfs pkg, and postinstall invokes `installer`; one admin authorization completes everything. Best experience, but requires handling FUSE-T licensing and nested pkgs.
 
-建议 MVP 先做 1，Phase 4 做 2。
+Recommendation: do 1 for the MVP and 2 in Phase 4.
 
-### 7.2 FUSE-T 许可
+### 7.2 FUSE-T License
 
-- FUSE-T 对非商业用途免费；商业分发需要商业许可。
-- 如果 RemoteDrive 收费/闭源商业分发，必须购买 FUSE-T 商业许可，或在许可证允许的前提下 bundle。
-- macFUSE 是备选（kext、免费、安装摩擦大）；FSKit 是长期方案。
+- FUSE-T is free for non-commercial use; commercial distribution requires a commercial license.
+- If RemoteDrive is distributed commercially (paid/closed source), you must purchase a FUSE-T commercial license, or bundle it where the license permits.
+- macFUSE is the fallback (kext, free, high installation friction); FSKit is the long-term solution.
 
-### 7.3 公证
+### 7.3 Notarization
 
-- `codesign --deep` 不可取；逐个签名 app、helper、framework；
-- `notarytool submit --wait`；
-- staple；
-- DMG/PKG 也要签名；
-- 在干净 macOS VM 上做安装/卸载/升级测试。
+- `codesign --deep` is not acceptable; sign the app, helper, and framework individually;
+- `notarytool submit --wait`;
+- staple;
+- The DMG/PKG must also be signed;
+- Test install/uninstall/upgrade on a clean macOS VM.
 
-## 8. 测试策略
+## 8. Testing Strategy
 
-### 8.1 单元测试
+### 8.1 Unit Tests
 
-- 连接名 sanitize / 去重；
-- known_hosts 解析（默认端口 vs 非默认端口）；
-- askpass 协议编解码；
-- mount table 解析（用 `getmntinfo` 的封装，不依赖文本）；
-- 状态机转换；
-- Keychain 读写（用测试 service，不碰真实凭据）。
+- connection name sanitize / deduplication;
+- known_hosts parsing (default port vs non-default port);
+- askpass protocol encoding/decoding;
+- mount table parsing (via a wrapper over `getmntinfo`, not text-dependent);
+- state machine transitions;
+- Keychain read/write (using a test service, never touching real credentials).
 
-### 8.2 集成测试（macOS VM）
+### 8.2 Integration Tests (macOS VM)
 
-- sparsebundle 创建/attach/detach；
-- Finder Locations 出现/消失（agent-desktop AX 验证）；
-- sshfs 子挂载 + nobrowse；
-- SIGTERM 卸载；
-- 认证失败（master 预检）不产生 sshfs 卡死；
-- 坏远端路径预检；
-- 断线重连；
-- stale mount 的 `umount -f` 恢复；
-- 卷名冲突；
-- 名称含空格/Unicode；
-- 睡眠/唤醒（VM 可模拟）。
+- sparsebundle create/attach/detach;
+- Finder Locations appearing/disappearing (agent-desktop AX verification);
+- sshfs sub-mount + nobrowse;
+- SIGTERM unmount;
+- authentication failure (master preflight) does not cause an sshfs hang;
+- bad remote path preflight;
+- reconnect after disconnect;
+- recovering from a stale mount via `umount -f`;
+- volume name conflict;
+- names with spaces/Unicode;
+- sleep/wake (can be simulated in the VM).
 
-### 8.3 UI 测试
+### 8.3 UI Tests
 
-- agent-desktop 驱动 Finder 和 System Settings；
-- 菜单栏状态、连接/断开、错误弹窗；
-- 首次启动向导。
+- agent-desktop drives Finder and System Settings;
+- menu-bar status, connect/disconnect, error dialogs;
+- first-launch wizard.
 
-## 9. 风险与备选
+## 9. Risks and Alternatives
 
-| 风险 | 影响 | 缓解 |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| FUSE-T 在失败时卡死 | 连接挂起、UI 卡住 | ControlMaster 预检 + 就绪超时 + 强制清理 |
-| FUSE-T 许可证 | 商业分发受阻 | 购买商业许可 / macFUSE / FSKit |
-| macOS 更新破坏 FUSE-T | 兼容性 | 版本检测、CI VM 矩阵、快速升级依赖 |
-| 卷名冲突 | 挂载到错误路径 | attach 后校验，冲突即报错 |
-| Finder Eject 失败 | 用户困惑 | Disconnect All + 后续 DiskArbitration |
-| stale NFS mount | 访问 hang | 避免 SIGKILL helper；`umount -f` 超时兜底 |
-| 密码认证交互 | 登录自启动无法自动解锁 | 登录时只自动连接 key/已授权凭据；密码连接可延后 |
-| 非沙盒分发 | 无法上架 MAS | 站外 Developer ID + 公证（已决定） |
-| Intel 支持 | FUSE-T/依赖兼容 | 先 arm64，后续验证 |
+| FUSE-T hangs on failure | Connections hang, UI freezes | ControlMaster preflight + readiness timeout + forced cleanup |
+| FUSE-T license | Commercial distribution blocked | Buy a commercial license / macFUSE / FSKit |
+| macOS updates break FUSE-T | Compatibility | Version detection, CI VM matrix, quick dependency upgrades |
+| Volume name conflict | Mounts at the wrong path | Validate after attach; error on conflict |
+| Finder Eject fails | User confusion | Disconnect All + DiskArbitration later |
+| stale NFS mount | Access hangs | Avoid SIGKILL on the helper; `umount -f` with a timeout fallback |
+| Password authentication interaction | Launch at login cannot unlock automatically | At login, only auto-connect key-based/already-authorized credentials; password connections can be deferred |
+| Non-sandboxed distribution | Cannot ship on the App Store (MAS) | Developer ID + notarization outside the store (already decided) |
+| Intel support | FUSE-T/dependency compatibility | arm64 first, verify later |
 
-### 备选：FSKit
+### Alternative: FSKit
 
-macOS 15.4+ 的 FSKit 允许用户态文件系统扩展，可以创建真正的卷，不再需要 FUSE-T + sparsebundle 的组合。长期可以把「聚合多个 SSH 连接」实现成一个 FSKit 文件系统：
+FSKit on macOS 15.4+ allows user-space file system extensions and can create real volumes, no longer requiring the FUSE-T + sparsebundle combination. Long term, "aggregating multiple SSH connections" could be implemented as a single FSKit file system:
 
-- 一个卷 `RemoteDrive`，根目录下动态列出连接；
-- 每个连接是一个子树；
-- Finder 只有一个卷，Eject 行为自然；
-- 不依赖 FUSE-T，不需要 sparsebundle；
-- 但需要文件系统扩展、FSKit API、可能的 App Store/公证限制，工作量大。
+- One volume `RemoteDrive`, with connections listed dynamically at the root;
+- Each connection is a subtree;
+- Finder sees only one volume, and Eject behavior is natural;
+- No dependency on FUSE-T and no sparsebundle;
+- But it requires a file system extension, the FSKit API, and possibly App Store/notarization restrictions — a large amount of work.
 
-MVP 不采用；作为 Phase 5 演进方向。
+Not adopted in the MVP; it is the direction for Phase 5.
 
-## 10. 开放决策
+## 10. Open Decisions
 
-1. **FUSE-T 许可与分发方式**：商业许可？统一安装包还是引导安装？
-2. **最低系统版本**：macOS 13 / 14 / 15？
-3. **是否支持 macFUSE 作为 fallback**：会增加测试矩阵和安装复杂度。
-4. **登录自启动默认行为**：全部自动连接，还是只连 key 认证/标记为 autoConnect 的连接？
-5. **卷名冲突策略**：固定报错，还是允许 `RemoteDrive 2` 并提示？（产品要求固定名称，建议报错。）
-6. **Eject 拦截深度**：MVP 只做 Disconnect All，还是 Phase 2 就上 DiskArbitration？
-7. **UI 语言**：中文优先、英文同步，还是先英文？
-8. **是否内置 SSH key 管理**：只选择已有 key，还是生成/导入 key 并安装到远端？
+1. **FUSE-T licensing and distribution**: commercial license? Unified installer or guided installation?
+2. **Minimum system version**: macOS 13 / 14 / 15?
+3. **Whether to support macFUSE as a fallback**: it would increase the test matrix and installation complexity.
+4. **Default behavior for launch at login**: auto-connect everything, or only key-authenticated connections / those marked autoConnect?
+5. **Volume name conflict policy**: always error, or allow `RemoteDrive 2` with a prompt? (The product requires a fixed name; erroring is recommended.)
+6. **Depth of Eject interception**: does the MVP only do Disconnect All, or bring in DiskArbitration already in Phase 2?
+7. **UI language**: Chinese-first with English in sync, or English first?
+8. **Whether to include built-in SSH key management**: only select existing keys, or also generate/import keys and install them on the remote?

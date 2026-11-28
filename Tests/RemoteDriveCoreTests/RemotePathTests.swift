@@ -1,7 +1,7 @@
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("远端路径展开")
+@Suite("Remote path expansion")
 struct RemotePathTests {
     @Test func expandsTildeToHome() throws {
         #expect(try RemotePath.expand("~/", home: "/Users/me") == "/Users/me")

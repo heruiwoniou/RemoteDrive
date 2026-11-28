@@ -6,7 +6,7 @@ import Testing
 ///
 /// Serialized: `RemoteDrivePaths` reads the environment on every access, so two
 /// tests pointing it at different directories must not overlap.
-@Suite("运行态与密文存储", .serialized)
+@Suite("Run state and secret storage", .serialized)
 struct RunStateStoreTests {
     private func withTemporaryHome<T>(_ body: (URL) throws -> T) rethrows -> T {
         let root = FileManager.default.temporaryDirectory

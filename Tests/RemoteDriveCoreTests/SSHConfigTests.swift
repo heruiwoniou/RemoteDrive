@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("~/.ssh/config 主机")
+@Suite("~/.ssh/config hosts")
 struct SSHConfigTests {
     // MARK: - ssh -G parsing
 

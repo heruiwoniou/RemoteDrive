@@ -1,7 +1,7 @@
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("弹出卷协调")
+@Suite("Volume eject coordination")
 struct VolumeEjectPolicyTests {
     private let root = "/Volumes/RemoteDrive"
 

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("FUSE-T helper 识别")
+@Suite("FUSE-T helper identification")
 struct CleanupServiceTests {
     private let helper = "/usr/local/bin/go-nfsv4"
 
@@ -31,7 +31,7 @@ struct CleanupServiceTests {
     }
 }
 
-@Suite("挂载点目录清理")
+@Suite("Mount point directory cleanup")
 struct MountPointCleanupTests {
     private func makeDirectory() throws -> String {
         let path = NSTemporaryDirectory()

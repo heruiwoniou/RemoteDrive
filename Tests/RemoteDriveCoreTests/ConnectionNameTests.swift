@@ -1,7 +1,7 @@
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("连接名")
+@Suite("Connection names")
 struct ConnectionNameTests {
     @Test func sanitizeReplacesPathAndOptionSeparators() {
         #expect(ConnectionName.sanitize("server/web:1") == "server-web-1")

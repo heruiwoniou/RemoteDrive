@@ -1,18 +1,19 @@
-# 维护与更新
+# Maintenance and Updates
 
-面向后续维护者的操作手册：怎么构建、怎么验证、哪些不变量不能破坏、出问题先看哪里。
-分阶段的设计与踩坑记录在 [phase-0](phase-0-findings.md) / [phase-1](phase-1-cli.md) /
-[phase-2](phase-2-app.md) 里；本文只保留"今天要动手时"需要的信息。
+An operations manual for future maintainers: how to build, how to verify, which invariants must not be broken,
+and where to look first when something goes wrong.
+The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / [phase-1](phase-1-cli.md) /
+[phase-2](phase-2-app.md); this document keeps only the information needed "when you are about to touch something today".
 
-## 1. 常用命令
+## 1. Common Commands
 
 ```bash
-swift build                     # 全部目标（Core、CLI、App、askpass、unmount helper）
-swift test                      # swift-testing 单元测试（当前 68 项）
+swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
+swift test                      # swift-testing unit tests (currently 68)
 
-Scripts/build-app.sh            # 组装 build/RemoteDrive.app（ad-hoc 签名）
-Scripts/install-vm-app.sh       # 构建并安装到测试 VM，~ /Applications/RemoteDrive.app
-Scripts/deploy-vm.sh            # 构建并把 CLI + 两个 helper 装到 VM 的 ~/bin
+Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
+Scripts/install-vm-app.sh       # Build and install to the test VM, ~ /Applications/RemoteDrive.app
+Scripts/deploy-vm.sh            # Build and install the CLI + both helpers to the VM's ~/bin
 
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --ssh-config dev --path ~/
@@ -20,163 +21,182 @@ swift run remotedrivectl unmount dev
 swift run remotedrivectl ssh-hosts
 ```
 
-VM（`macvm.host`，macOS 26 + FUSE-T 1.2.9 + sshfs 1.0.2）：
+VM (`macvm.host`, macOS 26 + FUSE-T 1.2.9 + sshfs 1.0.2):
 
 ```bash
-ssh macvm.host 'open ~/Applications/RemoteDrive.app'                 # 启动应用
-ssh macvm.host 'pkill -TERM -f "RemoteDrive.app/Contents/MacOS/RemoteDrive"'  # 走正常退出清理
+ssh macvm.host 'open ~/Applications/RemoteDrive.app'                 # Launch the app
+ssh macvm.host 'pkill -TERM -f "RemoteDrive.app/Contents/MacOS/RemoteDrive"'  # Normal quit cleanup
 scp -q Scripts/vm-quit-test.sh macvm.host:bin/ && ssh macvm.host '~/bin/vm-quit-test.sh 3'
-ssh macvm.host '~/bin/remotedrive-unmount --all --detach'            # 应用未运行时的修复
+ssh macvm.host '~/bin/remotedrive-unmount --all --detach'            # Repair when the app is not running
 ```
 
-GUI 自动化用 VM 里的 `~/bin/agent-desktop/agent-desktop`（AX 树），需要真实键盘输入时加
-`--headed`；`set-value` 对 SwiftUI 的 TextField 不一定提交绑定，改完要用真实输入验证。
+GUI automation uses `~/bin/agent-desktop/agent-desktop` in the VM (the AX tree); add `--headed` when real
+keyboard input is needed. `set-value` does not necessarily commit the binding for a SwiftUI TextField, so verify
+changes with real input.
 
-## 2. 每次改动后的最低验证
+## 2. Minimum Verification After Every Change
 
-1. `swift build` + `swift test`。
-2. `Scripts/install-vm-app.sh`，启动应用，确认 autoConnect 连接都变成「已连接」。
-3. 至少一轮「退出 → 重启」：退出后 `/Volumes/RemoteDrive/` 下无残留子挂载、卷已 detach，
-   重启后全部自动连上（`Scripts/vm-quit-test.sh` 覆盖这一条，它会先数出 `connections.json`
-   里 autoConnect 的连接数，等**全部**子挂载出现后才退出）。
-4. 碰了挂载/清理/helper 相关代码时，**必须**再用一个只读连接跑一遍：只读挂载的 helper
-   命令行带 `-r`，历史上就是因为匹配不到它而留下死挂载（见 phase-2 §5.12）。VM 里保留
-   `home.host`（只读、autoConnect）就是为这条回归。
-5. 碰了 CLI 参数或核心挂载流程时，跑 `Scripts/vm-phase1-test.sh`（35 项集成测试）。
-6. 碰了偏好设置/启动行为时：改一遍默认值确认写进 `defaults read com.remotedrive.app`、
-   新建连接按新默认值预填；关掉「启动时打开主窗口」重启确认没有窗口，再用
-   `open RemoteDrive.app` 确认窗口能回来。跑退出测试前先关掉浏览 RemoteDrive 的 Finder
-   窗口，否则清理会走 DiskArbitration 兜底，耗时可能超过脚本的等待窗口。
-7. 碰了断线/唤醒 supervisor 时：`kill -TERM` 一个 sshfs，确认状态出现断开原因、残留挂载被
-   清理并在 ~20 秒内重挂；`kill` 一个 ControlMaster，确认约两拍（60 秒）后整条会话重建；
-   再从菜单栏手动断开一次，确认 30 秒内没有自动重连；最后跑 `Scripts/vm-quit-test.sh 3`。
-8. 碰了弹出协调时：有连接时 `diskutil unmount /Volumes/RemoteDrive` 应返回中文 dissenter
-   并自动断开全部连接；子挂载清空后再执行一次应成功（`diskutil eject` 则整盘弹出）。
-   随后从菜单「全部连接」确认能重新 attach 并挂载，最后跑 `Scripts/vm-quit-test.sh 3`
-   （helper 的 detach 不能被自己的 approval 拦住）。
+1. `swift build` + `swift test`.
+2. `Scripts/install-vm-app.sh`, launch the app, and confirm all autoConnect connections become 「已连接」 (connected).
+3. At least one "quit → relaunch" round: after quitting there must be no leftover sub-mounts under
+   `/Volumes/RemoteDrive/` and the volume must be detached; after relaunching everything reconnects automatically
+   (`Scripts/vm-quit-test.sh` covers this one: it first counts the autoConnect connections in `connections.json`
+   and only exits after **all** sub-mounts have appeared).
+4. When you touch mount/cleanup/helper code, you **must** run through it again with a read-only connection: the
+   helper command line for read-only mounts includes `-r`, and historically failing to match it left dead mounts
+   behind (see phase-2 §5.12). `home.host` (read-only, autoConnect) is kept in the VM precisely for this regression.
+5. When you touch CLI arguments or the core mount flow, run `Scripts/vm-phase1-test.sh` (35 integration tests).
+6. When you touch preferences/launch behavior: change the defaults once and confirm they are written to
+   `defaults read com.remotedrive.app`, and that a new connection is pre-filled with the new defaults; turn off
+   「启动时打开主窗口」 (Open main window at launch), relaunch, and confirm no window appears, then use
+   `open RemoteDrive.app` to confirm the window comes back. Before running the quit test, close any Finder window
+   browsing RemoteDrive; otherwise cleanup falls back to DiskArbitration, which may take longer than the script's
+   wait window.
+7. When you touch the disconnect/wake supervisor: `kill -TERM` an sshfs and confirm the status shows the disconnect
+   reason, the leftover mount is cleaned up, and it re-mounts within ~20 seconds; `kill` a ControlMaster and confirm
+   the whole session is rebuilt after about two ticks (60 seconds); then disconnect once manually from the menu bar
+   and confirm there is no automatic reconnect within 30 seconds; finally run `Scripts/vm-quit-test.sh 3`.
+8. When you touch eject coordination: with connections present, `diskutil unmount /Volumes/RemoteDrive` should
+   return the Chinese dissenter and automatically disconnect all connections; running it again after the sub-mounts
+   are cleared should succeed (`diskutil eject` ejects the whole disk). Then use the menu 「全部连接」 (Connect All)
+   to confirm it can re-attach and mount, and finally run `Scripts/vm-quit-test.sh 3` (the helper's detach must not
+   be blocked by its own approval).
 
-## 3. 不变量（改动时不要破坏）
+## 3. Invariants (Do Not Break When Changing Things)
 
-**退出清理**
+**Quit cleanup**
 
-- 应用内退出只做两件事：杀掉 sshfs、停掉对应 FUSE-T helper；**不要在应用里 `umount`**，
-  真正的卸载/卷 detach 交给 `remotedrive-unmount`（同 session、不 `SETSID`，见 phase-2 §5.6）。
-- 卸载失败时**保留 run state**：它把挂载点和连接关联起来，下次启动才能按连接重试，
-  而不是把挂载当孤儿。
-- 只有"挂载点已不在挂载表里"才删除挂载点目录、清 run state。
-- force 清扫 master 之后要删掉 run 目录里的 `*.sock`：退出可能发生在"master 已起、
-  state 未写"的窗口里，socket 会留到下次启动。该清扫只在没有更新实例运行时执行。
-- 旧 helper 与新实例必须串行：应用启动时先 `CleanupService.waitForUnmountHelper`（最多 15 秒），
-  helper 在每步卸载/清扫/detach 前用 `abortCheck` 重读 `app.pid`，发现别的实例登记过就中止
-  （日志 `aborted=newer-instance`）。否则旧 helper 会把新实例刚挂上的挂载卸掉、把卷 detach。
+- Quitting from within the app does only two things: kill sshfs and stop the corresponding FUSE-T helper;
+  **do not `umount` inside the app**. The actual unmount/volume detach is handed to `remotedrive-unmount`
+  (same session, no `SETSID`, see phase-2 §5.6).
+- When unmounting fails, **keep the run state**: it associates the mount point with the connection so the next
+  launch can retry per connection instead of treating the mount as an orphan.
+- Only delete the mount-point directory and clear the run state when "the mount point is no longer in the mount table".
+- After force-cleaning the master, delete the `*.sock` files in the run directory: a quit can happen in the window
+  where "the master has started but the state has not been written", leaving the socket until the next launch.
+  This cleanup only runs when no newer instance is running.
+- The old helper and the new instance must be serialized: on launch the app first calls
+  `CleanupService.waitForUnmountHelper` (at most 15 seconds); before each unmount/cleanup/detach step the helper
+  re-reads `app.pid` via `abortCheck` and aborts if another instance has registered (log `aborted=newer-instance`).
+  Otherwise the old helper would unmount the mounts the new instance just attached and detach the volume.
 
-**死挂载**
+**Dead mounts**
 
-- 死挂载上的任何文件系统调用都可能永久阻塞。判断"有没有挂载"只用 `MountTable`
-  （`getmntinfo`），不要用 `FileManager.fileExists`、`contentsOfDirectory`、
-  `URL(fileURLWithPath:)`、`URL.standardizedFileURL`——它们会 `stat`。
-- 删除空的挂载点目录用 `rmdir(2)`（`CleanupService.removeMountPointIfEmpty`）：
-  它不读目录，非空时返回 `ENOTEMPTY`。用 `FileManager` 枚举会在死挂载上卡死 helper。
-  但 `rmdir` 自己也可能在内核里永久阻塞（死挂载的 dentry 已经消失、`mount` 里却还有记录），
-  所以它在后台队列执行、最多等 3 秒，同一路径只允许一个在途调用。不要改回同步调用。
-- 需要给系统传路径时用 `CFURLCreateWithFileSystemPath`（DiskArbitration 路径就是这么做的）。
-- `umount -f` 被拒（EPERM）时走 `DiskArbitrationUnmount`（`DADiskUnmount` + force）。
-  它必须在独立线程执行、带超时，并且同一个挂载点只允许一个在途尝试。
-- 内核里不可中断的调用无法从进程内部限时，所以 `remotedrive-unmount` 带 180 秒看门狗：
-  超时记日志并 `_exit(1)`，不留僵尸 helper。
+- Any filesystem call on a dead mount can block forever. Only use `MountTable` (`getmntinfo`) to decide
+  "is something mounted"; do not use `FileManager.fileExists`, `contentsOfDirectory`,
+  `URL(fileURLWithPath:)`, `URL.standardizedFileURL` — they all `stat`.
+- Delete empty mount-point directories with `rmdir(2)` (`CleanupService.removeMountPointIfEmpty`): it does not read
+  the directory and returns `ENOTEMPTY` when it is non-empty. Enumerating with `FileManager` would hang the helper
+  on a dead mount.
+  But `rmdir` itself can also block forever in the kernel (the dead mount's dentry has already disappeared while
+  `mount` still has an entry), so it runs on a background queue and waits at most 3 seconds, with only one in-flight
+  call allowed per path. Do not change it back to a synchronous call.
+- When you need to pass a path to the system, use `CFURLCreateWithFileSystemPath` (that is how the DiskArbitration
+  path does it).
+- When `umount -f` is refused (EPERM), fall back to `DiskArbitrationUnmount` (`DADiskUnmount` + force). It must run
+  on a dedicated thread with a timeout, and only one in-flight attempt is allowed per mount point.
+- Uninterruptible kernel calls cannot be time-limited from inside the process, so `remotedrive-unmount` has a
+  180-second watchdog: on timeout it logs and calls `_exit(1)`, leaving no zombie helper.
 
-**FUSE-T helper 识别**
+**FUSE-T helper identification**
 
-- 只读挂载的命令行是 `<helper> --volname <name> -r --dontbrowse=true <mountpoint>`，
-  所以 `CleanupService.findHelperPID` 用 token 匹配 `--volname <name>`，
-  不要求后面紧跟 `--dontbrowse`。改这里之前先看 `Tests/RemoteDriveCoreTests/CleanupServiceTests.swift`。
-- 诊断命令：`ps -axo pid,command | grep -- "--dontbrowse=true"`。
+- A read-only mount's command line is `<helper> --volname <name> -r --dontbrowse=true <mountpoint>`, so
+  `CleanupService.findHelperPID` token-matches `--volname <name>` and does not require `--dontbrowse` to follow
+  immediately. Read `Tests/RemoteDriveCoreTests/CleanupServiceTests.swift` before changing this.
+- Diagnostic command: `ps -axo pid,command | grep -- "--dontbrowse=true"`.
 
-**SSH 层**
+**SSH layer**
 
-- `~/.ssh/config` 别名模式下，别名原样作为 ssh/sshfs 的 destination，
-  不要再传 `-p` / `UserKnownHostsFile`，否则会覆盖 HostName/Port/ProxyJump。
-- 远端路径 `~` 由已认证的 ControlMaster 执行 `printf '%s' "$HOME"` 展开
-  （sftp-server 和带引号的预检命令都不展开 `~`）；`~user` 直接拒绝。
-- 运行时路径（ControlPath、known_hosts、socket）不能含空格，FUSE/OpenSSH 的选项解析会断。
-- askpass 通过 `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE=force` / `DISPLAY` /
-  `REMOTEDRIVE_ASKPASS_*` 几个变量接到 ssh（其余环境变量照常继承）；ssh 用 `getpwuid`
-  找家目录，不依赖 `HOME`。
-- GUI 应用从 launchd 启动时**没有 `SSH_AUTH_SOCK`**，`.agent` 认证在应用里不可用，
-  需要密码/口令走 askpass。
+- In `~/.ssh/config` alias mode, the alias is passed through as-is as the destination for ssh/sshfs; do not also
+  pass `-p` / `UserKnownHostsFile`, or HostName/Port/ProxyJump will be overridden.
+- A remote path `~` is expanded by the authenticated ControlMaster running `printf '%s' "$HOME"` (neither
+  sftp-server nor quoted pre-check commands expand `~`); `~user` is rejected outright.
+- Runtime paths (ControlPath, known_hosts, socket) must not contain spaces; FUSE/OpenSSH option parsing breaks.
+- askpass is wired to ssh through the `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE=force` / `DISPLAY` /
+  `REMOTEDRIVE_ASKPASS_*` variables (all other environment variables are inherited as usual); ssh uses `getpwuid`
+  to find the home directory and does not depend on `HOME`.
+- A GUI app launched from launchd **has no `SSH_AUTH_SOCK`**, so `.agent` authentication is unavailable inside the
+  app; passwords/passphrases must go through askpass.
 
-**断线/唤醒 supervisor**（phase-2 §5.14）
+**Disconnect/wake supervisor** (phase-2 §5.14)
 
-- `desired: Set<UUID>` 是"用户想要挂载"的唯一来源：`connect` 加入，`disconnect`、拒绝主机密钥、
-  `shutdown` 移除。所有自动恢复（重连、网络恢复、唤醒）只处理 `desired` 里的连接——
-  手动断开后不能被唤醒或健康检查拉回来。
-- 退避有界：`ReconnectPolicy` 固定 2/4/8/16/32/60 秒、最多 6 次；手动连接与系统恢复事件
-  重置预算。不要改成无限重试（服务器下线时会不断 spawn ssh/sshfs）。
-- 退出监听和健康检查都不得碰挂载点：只用 `engine.isRunning`（进程）、`MountTable.isMounted`
-  （getmntinfo）、日志文件。`ssh -O check` 会 spawn 一个 ssh，必须在后台线程跑。
-- master 需要连续两拍（约 60 秒）判定死亡才重建；sshfs 退出立即上报。重建走
-  `engine.unmount()` → 退避重挂，卸载必须在后台线程。
-- 重试遇到 `.staleMount` 必须先 `recoverStaleMount`（20 秒清理窗口）再重连，不能在
-  `retrying` 时跳过——否则 6 次重试全部撞在残留挂载上，还会留下死挂载。
+- `desired: Set<UUID>` is the single source of truth for "what the user wants mounted": `connect` adds, while
+  `disconnect`, host-key rejection, and `shutdown` remove. All automatic recovery (reconnect, network recovery,
+  wake) only touches connections in `desired` — a manually disconnected connection must not be brought back by a
+  wake or health check.
+- Backoff is bounded: `ReconnectPolicy` uses fixed 2/4/8/16/32/60 seconds, at most 6 attempts; a manual connect and
+  system recovery events reset the budget. Do not change it to infinite retries (it would keep spawning ssh/sshfs
+  while the server is down).
+- Neither exit monitoring nor health checks may touch the mount point: only use `engine.isRunning` (process),
+  `MountTable.isMounted` (getmntinfo), and log files. `ssh -O check` spawns an ssh, so it must run on a background
+  thread.
+- A master must fail two consecutive ticks (about 60 seconds) before it is declared dead and rebuilt; sshfs exit is
+  reported immediately. Rebuilding goes through `engine.unmount()` → backoff re-mount, and the unmount must run on a
+  background thread.
+- When a retry hits `.staleMount`, it must first run `recoverStaleMount` (a 20-second cleanup window) and then
+  reconnect; it must not be skipped while `retrying` — otherwise all 6 retries hit the leftover mount and leave a
+  dead mount behind.
 
-**弹出协调（DiskArbitration approval）**（phase-2 §5.15）
+**Eject coordination (DiskArbitration approval)** (phase-2 §5.15)
 
-- approval 回调运行在 coordinator 自己的串行队列上。**不要**在同一个 session 上再注册会
-  反过来查询 diskarbitrationd 的回调（例如 description-changed + `DADiskCopyDescription`）：
-  diskarbitrationd 等 approval 回复时，回调队列却在等它，`diskutil unmount` 永久挂起。
-  卷是否还挂着用 `MountTable` 在健康检查里轮询。
-- `shutdown()` 必须在启动 `remotedrive-unmount` 之前调用 `ejectCoordinator.stop()`（只置
-  inactive，不注销回调），否则 helper 的 `hdiutil detach` 会被本应用的 dissenter 拒绝。
-- approval 里只允许读 `MountTable`；不得 stat 卷或子挂载。
-- dissenter 不需要 root（普通进程即可），不要为了它引入特权 helper。
-- `SparsebundleManager` 的 `attach`/`detach`/`ensureAttached` 必须持有进程内
-  `NSRecursiveLock`：多个连接会并发发现卷未挂载并同时 `hdiutil attach`，失败方报
-  `no mountable file systems`，还会留下"盘已 attach、卷未 mount"的状态。
+- The approval callback runs on the coordinator's own serial queue. **Do not** register another callback on the
+  same session that would in turn query diskarbitrationd (for example description-changed + `DADiskCopyDescription`):
+  while diskarbitrationd waits for the approval reply, the callback queue is waiting on it, and `diskutil unmount`
+  hangs forever. Poll whether the volume is still mounted with `MountTable` in the health check.
+- `shutdown()` must call `ejectCoordinator.stop()` before launching `remotedrive-unmount` (it only marks the
+  coordinator inactive and does not unregister the callback), otherwise the helper's `hdiutil detach` is refused by
+  this app's dissenter.
+- Inside approval, only reading `MountTable` is allowed; you must not stat the volume or its sub-mounts.
+- The dissenter does not need root (a normal process is enough); do not introduce a privileged helper for it.
+- `SparsebundleManager`'s `attach`/`detach`/`ensureAttached` must hold an in-process `NSRecursiveLock`: multiple
+  connections concurrently notice the volume is not mounted and `hdiutil attach` at the same time; the loser reports
+  `no mountable file systems` and leaves behind a "disk attached, volume not mounted" state.
 
-**启动顺序**
+**Launch order**
 
-- `checkSetup → reconcile → autoConnect`。反过来会让窗口卡在"正在检查环境…"（reconcile
-  遇到死挂载可能要十几秒）。
+- `checkSetup → reconcile → autoConnect`. Reversing it makes the window hang at 「正在检查环境…」 (checking the
+  environment…) (reconcile can take a dozen seconds when it hits a dead mount).
 
-## 4. 故障排查
+## 4. Troubleshooting
 
-| 症状 | 先看 | 处理 |
+| Symptom | Check first | Action |
 |---|---|---|
-| 状态显示「残留挂载无法自动清理：…」 | 状态里的 `umount`/`DiskArbitration` 详情、`~/Library/Logs/RemoteDrive/unmount.log`、`mount \| grep RemoteDrive/` | 应用会自动清理 20 秒；仍失败则 `sudo umount -f <挂载点>`，再点「连接」。若反复出现，按 §3「FUSE-T helper 识别」检查 helper 是否残留 |
-| 子挂载卡死（`ls` 不返回） | `mount` 里还有 `fuse-t:/<name>`，但 `ps` 里没有 sshfs/helper | 从另一个会话 `umount -f`（通常成功）；再不行 `~/bin/remotedrive-unmount --all --detach` |
-| `remotedrive-unmount` 一直不退出 | `sample <pid> 1`，看是否停在 `rmdir`/`readdir`/`hdiutil`/`getmntinfo`；`tail ~/Library/Logs/RemoteDrive/unmount.log` | 180 秒看门狗会自己退出并记日志；期间可以先 `kill -9`，再从 ssh `umount -f` |
-| 挂载记录卸不掉：`umount -f` 报 `No such file or directory`、`diskutil unmount force` 失败，但 `mount` 里还在 | `hdiutil detach -force /Volumes/RemoteDrive` | 可能先报 `drive not detached`，卷随后消失；再启动应用会重新 attach 并挂载（见 phase-2 §5.13） |
-| 应用一直停在「正在检查环境…」 | `sample <pid> 1`，看启动任务栈是否停在 `lstat`/`stat` | 死挂载上做了 stat：清掉挂载后重启应用；并按 §3 修正调用点 |
-| 连接报 `SSH 连接失败:` 后面只有 debug1 头几行 | `~/Library/Logs/RemoteDrive/<name>-master.log` 末尾 | 常见是认证没走通（agent 不可用、key 口令未输入、known_hosts 未接受）；`ssh <alias>` 在终端验证 |
-| 重启后连接没自动连 | `~/.remotedrive/run/app.pid`、`connections.json` 的 `autoConnect`、登录项状态 | 手动点「连接」；确认 helper 没有把新实例的挂载当成残留（`app.pid` 保护） |
-| 状态停在「已自动重连 6 次仍未成功」 | `/usr/bin/log show --last 10m --predicate 'subsystem == "com.remotedrive"'`（VM 的 zsh 里 `log` 是内建命令，必须写全路径） | 重连预算用尽：先查主机/网络是否恢复，再手动点「连接」（会重置预算）。若日志里一直 `staleMount`，按 §3 检查残留挂载是否清理不干净 |
-| master 被杀后一分钟内挂载不可用 | 日志 `health: master gone for …, rebuilding` | 设计如此：两拍确认 + 卸载 + 退避重挂；等待自动恢复，不要在此期间访问该挂载 |
-| Finder 弹出 `RemoteDrive` 报 "Finder is using it" | 应用是否在运行、`mount \| grep RemoteDrive/` | 有连接时应看到中文 dissenter 并自动断开，几秒后再次弹出即可；应用未运行则先启动应用或手动「全部断开」。子挂载单独弹出仍会失败（见 phase-2 §5.15） |
-| 保存密码时弹系统钥匙串授权 | 构建方式 | ad-hoc 构建改用 `Application Support/RemoteDrive/secrets/*.secret`，见 phase-2 §5.7 |
-| 登录项显示 `notFound` | `SMAppService` 状态 | 先在「系统设置 → 通用 → 登录项」确认；`notFound` 常见于开发构建，见 phase-2 §5.9 |
-| 重建后应用/CLI 一执行就被 SIGKILL（exit 137） | 是否覆盖了正在运行的二进制 | 用 `Scripts/deploy-vm.sh` / `install-vm-app.sh` 的"拷贝成临时名再 rename"方式 |
+| Status shows 「残留挂载无法自动清理：…」 (failed to clean up the leftover mount automatically: …) | The `umount`/`DiskArbitration` details in the status, `~/Library/Logs/RemoteDrive/unmount.log`, `mount \| grep RemoteDrive/` | The app retries cleanup for 20 seconds; if it still fails, run `sudo umount -f <mount point>` and then click 「连接」 (Connect). If it recurs, check for leftover helpers as described in §3 "FUSE-T helper identification" |
+| Sub-mount hangs (`ls` never returns) | `mount` still lists `fuse-t:/<name>`, but `ps` shows no sshfs/helper | `umount -f` from another session (usually succeeds); if that fails, `~/bin/remotedrive-unmount --all --detach` |
+| `remotedrive-unmount` never exits | `sample <pid> 1` to see whether it is stuck in `rmdir`/`readdir`/`hdiutil`/`getmntinfo`; `tail ~/Library/Logs/RemoteDrive/unmount.log` | The 180-second watchdog exits on its own and logs; in the meantime you can `kill -9` it and then `umount -f` from ssh |
+| The mount record cannot be removed: `umount -f` reports `No such file or directory` and `diskutil unmount force` fails, yet `mount` still lists it | `hdiutil detach -force /Volumes/RemoteDrive` | It may first report `drive not detached` and the volume then disappears; launching the app again re-attaches and mounts (see phase-2 §5.13) |
+| The app is stuck at 「正在检查环境…」 (checking the environment…) | `sample <pid> 1` to see whether the launch task stack is stuck in `lstat`/`stat` | A stat was done on a dead mount: clear the mount and relaunch the app; also fix the call site per §3 |
+| Connection reports `SSH 连接失败:` (SSH connection failed:) followed by only the first few debug1 lines | The end of `~/Library/Logs/RemoteDrive/<name>-master.log` | Usually authentication did not go through (agent unavailable, key passphrase not entered, known_hosts not accepted); verify with `ssh <alias>` in a terminal |
+| Connections do not reconnect automatically after a relaunch | `~/.remotedrive/run/app.pid`, `autoConnect` in `connections.json`, login item status | Click 「连接」 (Connect) manually; confirm the helper did not treat the new instance's mounts as leftovers (`app.pid` protection) |
+| Status stays at 「已自动重连 6 次仍未成功」 (auto-reconnected 6 times without success) | `/usr/bin/log show --last 10m --predicate 'subsystem == "com.remotedrive"'` (in the VM's zsh, `log` is a builtin, so the full path is required) | The reconnect budget is exhausted: first check whether the host/network has recovered, then click 「连接」 (Connect) manually (this resets the budget). If the log keeps showing `staleMount`, check per §3 whether the leftover mount is not being cleaned up completely |
+| The mount is unusable for a minute after the master is killed | Log entry `health: master gone for …, rebuilding` | By design: two-tick confirmation + unmount + backoff re-mount; wait for automatic recovery and do not access the mount in the meantime |
+| Finder ejecting `RemoteDrive` reports "Finder is using it" | Whether the app is running, `mount \| grep RemoteDrive/` | With connections present you should see the Chinese dissenter and an automatic disconnect, and ejecting again after a few seconds succeeds; if the app is not running, launch it first or use 「全部断开」 (Disconnect All) manually. Ejecting a sub-mount on its own still fails (see phase-2 §5.15) |
+| Saving a password triggers a system Keychain authorization prompt | Build type | Ad-hoc builds use `Application Support/RemoteDrive/secrets/*.secret` instead, see phase-2 §5.7 |
+| The login item shows `notFound` | `SMAppService` status | First check 「系统设置 → 通用 → 登录项」 (System Settings → General → Login Items); `notFound` is common with development builds, see phase-2 §5.9 |
+| After a rebuild the app/CLI is SIGKILLed as soon as it runs (exit 137) | Whether a running binary was overwritten | Use the "copy to a temporary name, then rename" approach of `Scripts/deploy-vm.sh` / `install-vm-app.sh` |
 
-## 5. 依赖升级（FUSE-T / sshfs / macOS）
+## 5. Dependency Upgrades (FUSE-T / sshfs / macOS)
 
-1. 记录新版本号（`mount` 输出里的 `fuse-t:`、`sshfs --version`），更新 README 与
-   phase-2 的验证记录。
-2. 在 VM 里装新版本后，先跑 `Scripts/vm-phase1-test.sh`，再跑 `Scripts/vm-quit-test.sh 3`。
-3. 用 `ps -axo pid,command | grep -- "--dontbrowse=true"` 确认 helper 的命令行形状没变
-   （`--volname`、`--dontbrowse`、只读时的 `-r` 位置）。变了就同步 `CleanupService`。
-4. 升级 macOS 后重点回归：Finder「位置」、`-o nobrowse`、`SMAppService` 登录项、
-   DiskArbitration 卸载。
+1. Record the new version numbers (`fuse-t:` in the `mount` output, `sshfs --version`) and update the README and
+   the phase-2 verification notes.
+2. After installing the new version in the VM, first run `Scripts/vm-phase1-test.sh`, then `Scripts/vm-quit-test.sh 3`.
+3. Use `ps -axo pid,command | grep -- "--dontbrowse=true"` to confirm the helper's command-line shape has not
+   changed (`--volname`, `--dontbrowse`, and the position of `-r` for read-only). If it changed, update
+   `CleanupService` accordingly.
+4. After a macOS upgrade, focus regression testing on: Finder 「位置」 (Locations), `-o nobrowse`, the
+   `SMAppService` login item, and DiskArbitration unmount.
 
-## 6. 文档地图
+## 6. Documentation Map
 
-| 文件 | 内容 |
+| File | Content |
 |---|---|
-| `README.md` | 项目简介、当前状态、构建入口、已知限制 |
-| `docs/architecture.md` | 组件划分、数据流、清理顺序等设计约束 |
-| `docs/phase-0-findings.md` | FUSE-T/sparsebundle 的可行性结论与早期坑 |
-| `docs/phase-1-cli.md` | Core/CLI 的实现与集成测试记录 |
-| `docs/phase-2-app.md` | 应用形态、功能状态、验证记录、踩坑（§5.x 是主要参考） |
-| `docs/roadmap.md` | 分阶段计划与剩余工作 |
-| `docs/maintenance.md` | 本文：日常维护与排查 |
+| `README.md` | Project overview, current status, build entry points, known limitations |
+| `docs/architecture.md` | Component breakdown, data flow, cleanup order, and other design constraints |
+| `docs/phase-0-findings.md` | Feasibility conclusions and early pitfalls for FUSE-T/sparsebundle |
+| `docs/phase-1-cli.md` | Core/CLI implementation and integration-test records |
+| `docs/phase-2-app.md` | App shape, feature status, verification records, pitfalls (§5.x is the main reference) |
+| `docs/roadmap.md` | Phased plan and remaining work |
+| `docs/maintenance.md` | This document: day-to-day maintenance and troubleshooting |
 
-改行为时同步更新对应文档：功能状态改 `phase-2-app.md` §3/§4，新坑加 §5.x，
-不变量或流程改动更新本文 §3。
+When changing behavior, update the corresponding docs at the same time: feature status goes in
+`phase-2-app.md` §3/§4, new pitfalls in §5.x, and invariant or flow changes in §3 of this document.

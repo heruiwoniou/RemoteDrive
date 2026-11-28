@@ -1,132 +1,141 @@
 # RemoteDrive
 
-RemoteDrive 是一个 macOS 菜单栏应用：把多个 SSH/SFTP 远端目录挂载到 Finder 中同一个 **RemoteDrive** 位置下。
+RemoteDrive is a macOS menu-bar app: it mounts multiple SSH/SFTP remote directories under a single **RemoteDrive** location in Finder.
 
 ```text
-Finder → 位置
+Finder → Locations
 └── RemoteDrive
     ├── server-a
     ├── server-b
     └── ...
 ```
 
-Finder 侧边栏只出现 `RemoteDrive` 一个卷；每个连接是它下面的子目录。
+Only one volume, `RemoteDrive`, appears in the Finder sidebar; each connection is a subdirectory under it.
 
-## 当前状态
+## Current Status
 
-**Phase 0 已完成**，并在 macOS 26.6.2 arm64 虚拟机 + FUSE-T 1.2.9 + sshfs 1.0.2 上端到端验证：
+**Phase 0 is complete**, validated end to end on a macOS 26.6.2 arm64 VM + FUSE-T 1.2.9 + sshfs 1.0.2:
 
-- APFS sparsebundle 命名为 `RemoteDrive`，attach 后自动出现在 Finder「位置」。
-- sshfs 子挂载使用 `-o nobrowse`，不会作为独立卷出现在 Finder 侧边栏。
-- Finder 可以直接浏览子挂载里的远端文件。
-- SIGTERM 卸载、父卷 detach、断线重连均验证通过。
-- 关键坑：FUSE-T sshfs 在认证失败/坏路径时会卡死；解决方案是先用 SSH ControlMaster 预认证 + 远端路径预检，再让 sshfs 复用连接。
+- The APFS sparsebundle is named `RemoteDrive` and appears automatically in Finder 「位置」 (Locations) after it is attached.
+- sshfs sub-mounts use `-o nobrowse` and never appear as separate volumes in the Finder sidebar.
+- Finder can browse remote files inside the sub-mounts directly.
+- SIGTERM unmount, parent-volume detach, and reconnect after disconnect were all verified.
+- Key pitfall: FUSE-T sshfs hangs on auth failure/bad paths; the solution is to pre-authenticate with an SSH ControlMaster + pre-check the remote path first, then let sshfs reuse the connection.
 
-**Phase 1 已完成**：SwiftPM `RemoteDriveCore` 库 + `remotedrivectl` CLI，覆盖挂载全生命周期、
-主机密钥校验、只读挂载、断线重连、失败清理。VM 中 35 项集成测试全部通过。
+**Phase 1 is complete**: the SwiftPM `RemoteDriveCore` library + `remotedrivectl` CLI cover the full mount lifecycle,
+host-key validation, read-only mounts, reconnect after disconnect, and failure cleanup. All 35 integration tests pass in the VM.
 
-**Phase 2 进行中**：菜单栏应用 `RemoteDrive.app`（SwiftUI + AppKit）已可构建、安装、运行：
-连接列表与编辑器、主机密钥确认、密码/钥匙串、首次启动检测、登录时启动（`SMAppService`）、
-偏好设置窗口（通用 / 新建连接 / 高级三页，可设置启动行为与新连接默认值）、
-直接使用 `~/.ssh/config` 的主机别名（含 ProxyJump/Include）、退出与崩溃恢复清理都已实现，
-并在 VM 中完成自动化验收（启动自动挂载、添加/删除连接、退出清理、退出后立刻重启、登录项开关、ssh 别名连接）。
-新建连接的远端路径默认 `~/`（`~` 由应用通过 SSH 查询远端 `$HOME` 展开后再交给 sshfs）。
-断线/唤醒 supervisor 会在 sshfs 退出、ControlMaster 死亡、网络恢复或睡眠唤醒后按
-指数退避（2–60 秒，最多 6 次）自动重连；手动断开的连接不会自动恢复。
-Finder 里弹出 `RemoteDrive` 时会先提示还有连接并自动全部断开，再次弹出即可成功。
-退出时应用只做快速取消（约 0.5 秒，每条连接短暂等待 sshfs 退出后即返回），实际卸载/清理
-交给 `remotedrive-unmount` 独立进程完成；
-`umount` 被拒（死挂载 EPERM）时改用 DiskArbitration 兜底，残留挂载会在下次连接时自动定点清理。
+**Phase 2 is complete and Phase 3 (robustness) is in progress**: the menu-bar app `RemoteDrive.app` (SwiftUI + AppKit) can already be built, installed, and run:
+the connection list and editor, host-key confirmation, password/Keychain, first-launch detection, launch at login
+(`SMAppService`), the preferences window (General / New Connection / Advanced pages, where launch behavior and
+new-connection defaults can be set), using `~/.ssh/config` host aliases directly (including ProxyJump/Include), and
+quit and crash-recovery cleanup are all implemented, and automated acceptance has been completed in the VM (automatic
+mount on launch, add/delete connections, quit cleanup, immediate relaunch after quit, login-item toggle, ssh alias connections).
+New connections default to the remote path `~/` (`~` is expanded by the app by querying the remote `$HOME` over SSH before being handed to sshfs).
+The disconnect/wake supervisor reconnects automatically with exponential backoff (2–60 seconds, at most 6 attempts)
+after sshfs exits, the ControlMaster dies, the network recovers, or the machine wakes from sleep; manually
+disconnected connections are not restored automatically.
+Ejecting `RemoteDrive` in Finder first warns that connections remain and automatically disconnects them all; ejecting
+again then succeeds.
+On quit the app only performs a quick cancellation (about 0.5 seconds, briefly waiting for sshfs to exit on each
+connection before returning); the actual unmount/cleanup is done by the separate `remotedrive-unmount` process;
+when `umount` is refused (EPERM on a dead mount) it falls back to DiskArbitration, and leftover mounts are cleaned up
+precisely on the next connection.
 
 ```bash
 swift build
-swift test                                       # 68 项 swift-testing 单元测试
+swift test                                       # 68 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
-# 或者直接用 ~/.ssh/config 里的主机别名（ProxyJump/Include/IdentityFile 都会生效）
+# Or use a host alias from ~/.ssh/config directly (ProxyJump/Include/IdentityFile all take effect)
 swift run remotedrivectl ssh-hosts
 swift run remotedrivectl mount --name dev --ssh-config dev --path /home/me/project
 swift run remotedrivectl list
 swift run remotedrivectl unmount dev
 ```
 
-详见：
+See also:
 
-- [维护与更新指南](docs/maintenance.md)（日常命令、不变量、故障排查、依赖升级）
-- [Phase 0 验证报告](docs/phase-0-findings.md)
-- [Phase 1 Core/CLI 报告](docs/phase-1-cli.md)
-- [Phase 2 菜单栏应用](docs/phase-2-app.md)
-- [架构设计](docs/architecture.md)
-- [分阶段实施计划](docs/roadmap.md)
+- [Maintenance and Updates Guide](docs/maintenance.md) (daily commands, invariants, troubleshooting, dependency upgrades)
+- [Phase 0 Validation Report](docs/phase-0-findings.md)
+- [Phase 1 Core/CLI Report](docs/phase-1-cli.md)
+- [Phase 2 Menu-Bar App](docs/phase-2-app.md)
+- [Architecture](docs/architecture.md)
+- [Phased Implementation Plan](docs/roadmap.md)
 
-## 技术选型（MVP）
+## Technology Choices (MVP)
 
-| 层 | 选择 |
+| Layer | Choice |
 |---|---|
-| Finder 卷 | APFS sparsebundle，卷名 `RemoteDrive` |
-| 子挂载 | sshfs + `-o nobrowse` |
-| FUSE 后端 | FUSE-T 1.2.9 |
-| 认证 | SSH ControlMaster + askpass helper |
-| UI | SwiftUI + AppKit（菜单栏） |
-| 分发 | Developer ID + 公证，非沙盒，站外分发 |
-| 后续演进 | FSKit 原生文件系统 |
+| Finder volume | APFS sparsebundle, volume name `RemoteDrive` |
+| Sub-mount | sshfs + `-o nobrowse` |
+| FUSE backend | FUSE-T 1.2.9 |
+| Authentication | SSH ControlMaster + askpass helper |
+| UI | SwiftUI + AppKit (menu bar) |
+| Distribution | Developer ID + notarization, non-sandboxed, distributed outside the App Store |
+| Future direction | FSKit native filesystem |
 
-## 仓库结构
+## Repository Structure
 
 ```text
-CLAUDE.md                # 仓库约定：构建/验证命令、硬性约束
+CLAUDE.md                # Repository conventions: build/verify commands, hard constraints
 docs/
-  maintenance.md         # 维护入口：命令、不变量、排查、升级
+  maintenance.md         # Maintenance entry point: commands, invariants, troubleshooting, upgrades
   phase-0-findings.md
   phase-1-cli.md
   phase-2-app.md
   architecture.md
   roadmap.md
 Sources/
-  RemoteDriveCore/       # 核心库：sparsebundle、SSH、sshfs、清理、状态
-  remotedrivectl/        # Phase 1 CLI 验证工具
-  RemoteDriveApp/        # Phase 2 SwiftUI 菜单栏应用
-  remotedrive-askpass/   # OpenSSH 调用的 askpass helper
-  remotedrive-unmount/   # 退出/修复用的独立清理进程
+  RemoteDriveCore/       # Core library: sparsebundle, SSH, sshfs, cleanup, state
+  remotedrivectl/        # Phase 1 CLI validation tool
+  RemoteDriveApp/        # Phase 2 SwiftUI menu-bar app
+  remotedrive-askpass/   # askpass helper invoked by OpenSSH
+  remotedrive-unmount/   # Standalone cleanup process for quit/repair
 Tests/
-  RemoteDriveCoreTests/  # swift-testing 单元测试
+  RemoteDriveCoreTests/  # swift-testing unit tests
 Scripts/
-  deploy-vm.sh           # 构建并部署 CLI + helpers 到测试 VM
-  vm-phase1-test.sh      # VM 内集成测试（35 项）
-  vm-quit-test.sh        # 应用退出清理回归（挂载 → SIGTERM → 检查残留）
-  build-app.sh           # 构建 build/RemoteDrive.app
-  install-vm-app.sh      # 构建并安装到测试 VM
+  deploy-vm.sh           # Build and deploy the CLI + helpers to the test VM
+  vm-phase1-test.sh      # In-VM integration tests (35)
+  vm-quit-test.sh        # App quit-cleanup regression (mount → SIGTERM → check for leftovers)
+  build-app.sh           # Build build/RemoteDrive.app
+  install-vm-app.sh      # Build and install to the test VM
 ```
 
-应用是 SwiftPM 可执行目标 + 组装脚本（`Scripts/build-app.sh`），不依赖 Xcode 工程。
+The app is a SwiftPM executable target + an assembly script (`Scripts/build-app.sh`); it does not depend on an Xcode project.
 
-## 开发环境
+## Development Environment
 
-- macOS 13+（建议 macOS 15/26）
-- CommandLineTools + SwiftPM 即可构建 Core/CLI/App；Xcode 仅在需要 XCTest 或 Xcode 工程时使用
-- FUSE-T 1.2.9 + sshfs 1.0.2（运行时依赖，需要管理员安装）
-- 推荐在 macOS 虚拟机中做挂载/Finder 集成测试
+- macOS 13+ (macOS 15/26 recommended)
+- CommandLineTools + SwiftPM are enough to build Core/CLI/App; Xcode is only needed for XCTest or an Xcode project
+- FUSE-T 1.2.9 + sshfs 1.0.2 (runtime dependency, requires admin installation)
+- Mount/Finder integration testing is best done in a macOS VM
 
-## 已知限制
+## Known Limitations
 
-- CLI 的密码认证需要外部提供密码（`--askpass-from-env` 仅用于测试）；应用内通过密码提示 sheet 提供。
-- 密码存储：正式签名（Developer ID，带 Team ID）的构建写入登录钥匙串；**ad-hoc 开发构建**
-  改写到 `Application Support/RemoteDrive/secrets/*.secret`（0600）。原因见
-  [phase-2-app.md §5.7](docs/phase-2-app.md)：ad-hoc 签名每次构建都变，钥匙串会反复要求授权。
-- Finder 的 Eject 在子挂载活动时会失败；MVP 提供「Disconnect All」，后续用 DiskArbitration 协调。
-- 连接建立后如果 sshfs 因网络/服务端断开而退出，应用不会自动重连，状态回到「未连接」，
-  需要手动点「连接」（Phase 3 的 supervisor 会接管，见 `docs/roadmap.md`）。
-- 登录项已接 `SMAppService`（偏好设置「通用」页的开关）；偏好设置窗口已有三页（见
-  [phase-2-app.md §5.13](docs/phase-2-app.md)）。"登录后真的自动启动"需要在真机注销/重启验证。
-- `~/.ssh/config` 别名连接的主机密钥交给用户自己的 `~/.ssh/known_hosts`（首次连接需先在终端
-  `ssh <alias>` 接受一次），不会出现应用内的指纹确认。
-- 菜单栏状态项在辅助功能树里没有名字，Finder「位置」侧边栏在 macOS 26 的 AX 树里不暴露，
-  这两处只能人工验收。
-- FUSE-T 商业分发需要商业许可。
-- 应用不能上 Mac App Store（非沙盒、启动外部二进制、挂载卷）。
-- 需要管理员权限安装 FUSE-T/sshfs；应用运行时不需要 root。
+- The CLI's password authentication needs the password supplied externally (`--askpass-from-env` is for tests only); inside the app it is supplied through a password prompt sheet.
+- Password storage: properly signed builds (Developer ID, with a Team ID) write to the login Keychain; **ad-hoc development builds**
+  write to `Application Support/RemoteDrive/secrets/*.secret` (0600) instead. For the reason, see
+  [phase-2-app.md §5.7](docs/phase-2-app.md): the ad-hoc signature changes on every build, causing repeated Keychain authorization prompts.
+- Ejecting the `RemoteDrive` volume from Finder is coordinated through DiskArbitration: while
+  sub-mounts exist the app refuses with an explanatory message and disconnects every connection,
+  so the next eject succeeds. Ejecting an individual sub-mount is still not intercepted; use the
+  app to disconnect that connection.
+- Automatic reconnect only applies to connections with 「断线重连」 (Reconnect on disconnect)
+  enabled; it stops after 6 attempts (~2 minutes), and the health check runs every 30 seconds,
+  so a dead ControlMaster can take up to a minute to be rebuilt.
+- The login item is wired to `SMAppService` (the toggle on the preferences 「通用」 (General) page); the preferences
+  window already has three pages (see [phase-2-app.md §5.13](docs/phase-2-app.md)). "Actually auto-launching after
+  login" needs verification by logging out/restarting on a real machine.
+- For `~/.ssh/config` alias connections, the host key is left to the user's own `~/.ssh/known_hosts` (the first
+  connection needs a one-time `ssh <alias>` in a terminal to accept it); no in-app fingerprint confirmation appears.
+- The menu-bar status item has no name in the accessibility tree, and the Finder 「位置」 (Locations) sidebar is not
+  exposed in the macOS 26 AX tree, so these two can only be accepted manually.
+- Commercial distribution of FUSE-T requires a commercial license.
+- The app cannot go on the Mac App Store (non-sandboxed, launches external binaries, mounts volumes).
+- Admin permission is required to install FUSE-T/sshfs; the app does not need root at runtime.
 
 ## License
 
-待定（取决于 FUSE-T 许可和分发模式）。
+TBD (depends on the FUSE-T license and distribution model).

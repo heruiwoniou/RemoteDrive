@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("残留挂载清理")
+@Suite("Stale mount cleanup")
 struct StaleStateReconcilerTests {
     /// A path that is not mounted is already "cleared": the targeted cleanup
     /// must return right away instead of blocking in `umount`.

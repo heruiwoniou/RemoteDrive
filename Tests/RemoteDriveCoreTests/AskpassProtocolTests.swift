@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("askpass 协议")
+@Suite("Askpass protocol")
 struct AskpassProtocolTests {
     @Test func requestRoundTrip() throws {
         let request = AskpassRequest(token: "abc123", prompt: "Enter passphrase for key '/Users/me/.ssh/id':")

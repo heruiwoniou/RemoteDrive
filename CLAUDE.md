@@ -1,37 +1,40 @@
-# RemoteDrive — 仓库约定
+# RemoteDrive — Repository Conventions
 
-macOS 菜单栏应用：把多个 SSH/SFTP 远端目录挂载到同一个 `RemoteDrive` 卷下
-（sshfs + FUSE-T + sparsebundle）。先读 `docs/maintenance.md`，它是维护入口。
+A macOS menu-bar app: mount multiple SSH/SFTP remote directories under a single `RemoteDrive` volume
+(sshfs + FUSE-T + sparsebundle). Read `docs/maintenance.md` first; it is the maintenance entry point.
 
-## 构建与验证
+## Build and Verification
 
 ```bash
-swift build && swift test        # 单元测试必须全绿（当前 68 项）
-Scripts/install-vm-app.sh        # 装到测试 VM（macvm.host）
-Scripts/deploy-vm.sh             # 装 CLI + helpers 到 VM 的 ~/bin
+swift build && swift test        # Unit tests must all pass (currently 68)
+Scripts/install-vm-app.sh        # Install to the test VM (macvm.host)
+Scripts/deploy-vm.sh             # Install the CLI + helpers to the VM's ~/bin
 ```
 
-涉及挂载/退出清理的改动，必须在 VM 上跑一轮「启动 → 退出 → 重启」：
-退出后 `/Volumes/RemoteDrive/` 下不能有残留子挂载，重启后 autoConnect 连接要能自动连上。
-只读连接（helper 命令行带 `-r`）必须单独验证，见 `docs/phase-2-app.md` §5.12。
+Changes that touch mounting/quit cleanup must be run through one "launch → quit → relaunch" round on the VM:
+after quitting there must be no leftover sub-mounts under `/Volumes/RemoteDrive/`, and after relaunching the
+autoConnect connections must reconnect automatically.
+Read-only connections (the helper command line includes `-r`) must be verified separately; see
+`docs/phase-2-app.md` §5.12.
 
-## 硬性约束
+## Hard Constraints
 
-- **死挂载上禁止任何会 stat/readdir 的调用**（`FileManager.fileExists`、`contentsOfDirectory`、
-  `URL(fileURLWithPath:)`、`standardizedFileURL`）。判断挂载只用 `MountTable`（`getmntinfo`），
-  删除空挂载点目录用 `rmdir(2)`，给系统传路径用 `CFURLCreateWithFileSystemPath`。
-- 应用退出时只杀 sshfs 和 FUSE-T helper，**不要在应用内 `umount`**；卸载交给
-  `remotedrive-unmount`。卸载失败要保留 run state；force 清扫后要删掉 run 目录里的 `*.sock`。
-- `CleanupService.findHelperPID` 必须按 token 匹配 `--volname <name>`（只读挂载中间有 `-r`）。
-- ssh config 别名模式下别名原样作为 destination，不要额外传 `-p` / `UserKnownHostsFile`。
-- 运行时路径不能含空格。
-- 不要索取管理员密码，也不要修改 TCC；需要特权的操作交给用户手动完成。
-- 提交信息用中文，且**不要加 `Co-Authored-By` 或任何生成器署名**。
+- **Any call that stats/readdirs on a dead mount is forbidden** (`FileManager.fileExists`, `contentsOfDirectory`,
+  `URL(fileURLWithPath:)`, `standardizedFileURL`). Determine mounts only with `MountTable` (`getmntinfo`),
+  delete empty mount-point directories with `rmdir(2)`, and pass paths to the system with `CFURLCreateWithFileSystemPath`.
+- When the app quits, only kill sshfs and the FUSE-T helper; **do not `umount` inside the app**; hand unmounting to
+  `remotedrive-unmount`. Keep the run state on unmount failure; after a force sweep, delete the `*.sock` files in
+  the run directory.
+- `CleanupService.findHelperPID` must token-match `--volname <name>` (read-only mounts have `-r` in the middle).
+- In ssh config alias mode the alias is passed through as-is as the destination; do not also pass `-p` / `UserKnownHostsFile`.
+- Runtime paths must not contain spaces.
+- Do not ask for admin passwords and do not modify TCC; leave operations that need privileges for the user to perform manually.
+- Commit messages must be in English, and **do not add `Co-Authored-By` or any generator signature**.
 
-## 约定
+## Conventions
 
-- 代码注释用英文，文档与提交信息用中文。
-- 改行为时同步文档：功能状态 → `docs/phase-2-app.md` §3/§4，新坑 → §5.x，
-  不变量/流程 → `docs/maintenance.md` §3。
-- 测试用 swift-testing（`import Testing`），deployment target macOS 13，
-  不能用两参数版 `onChange(of:initial:_:)`。
+- Code comments, documentation, README, and commit messages are all in English; chatting with the user may be in Chinese.
+- When changing behavior, update the docs at the same time: feature status → `docs/phase-2-app.md` §3/§4,
+  new pitfalls → §5.x, invariants/flows → `docs/maintenance.md` §3.
+- Tests use swift-testing (`import Testing`), the deployment target is macOS 13,
+  and the two-parameter `onChange(of:initial:_:)` must not be used.

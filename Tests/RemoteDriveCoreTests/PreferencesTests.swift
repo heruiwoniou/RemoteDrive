@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("偏好设置")
+@Suite("Preferences")
 struct PreferencesTests {
     private func makeDefaults() -> (UserDefaults, String) {
         let name = "remotedrive-tests-\(UUID().uuidString)"

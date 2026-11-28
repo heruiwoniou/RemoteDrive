@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteDriveCore
 
-@Suite("连接校验")
+@Suite("Connection validation")
 struct ConnectionValidationTests {
     private func connection(
         name: String = "dev",

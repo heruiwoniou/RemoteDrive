@@ -1,27 +1,27 @@
-# RemoteDrive Phase 0 验证报告
+# RemoteDrive Phase 0 Validation Report
 
-> 状态：已完成  
-> 验证环境：macOS 26.6.2 arm64 虚拟机（VirtualBuddy），用户 `macvm`  
-> 组件版本：FUSE-T 1.2.9 + sshfs 1.0.2（FUSE library 2.9.9 / SSHFS 2.9）  
-> 验证日期：2026-11-27
+> Status: Completed  
+> Validation environment: macOS 26.6.2 arm64 virtual machine (VirtualBuddy), user `macvm`  
+> Component versions: FUSE-T 1.2.9 + sshfs 1.0.2 (FUSE library 2.9.9 / SSHFS 2.9)  
+> Validation date: 2026-11-27
 
-## 1. 结论摘要
+## 1. Summary of Conclusions
 
-Phase 0 的目标是验证「sparsebundle 作为 Finder 中的 RemoteDrive 卷，sshfs 子挂载放在它下面」是否可行。结论是**可行**，并且已经在虚拟机中端到端跑通：
+The goal of Phase 0 was to validate whether "a sparsebundle as the RemoteDrive volume in Finder, with sshfs sub-mounts underneath it" is feasible. The conclusion is **feasible**, and it has already been validated end to end in the virtual machine:
 
-1. APFS sparsebundle 命名为 `RemoteDrive`，用 `hdiutil attach` 挂载后，**自动出现在 Finder 侧边栏的「位置」中**。
-2. sshfs 子挂载放在 `/Volumes/RemoteDrive/<name>`，使用 `-o nobrowse` 后**不会**作为独立卷出现在 Finder 侧边栏；Finder 里只看到唯一的 `RemoteDrive` 卷。
-3. Finder 可以直接浏览子挂载里的远端文件；展开 `RemoteDrive` 后能看到连接目录及内容。
-4. `sshfs -f` 前台进程、SIGTERM 卸载、`hdiutil detach` 的顺序可以做到干净退出。
-5. 杀掉 SSH 传输进程后，`sshfs -o reconnect` 能自动重建连接，挂载保持可用。
-6. 认证失败或远端路径不存在时，FUSE-T 的 sshfs 会**卡住而不是退出**。因此必须用 SSH ControlMaster 做预认证和路径预检，再让 sshfs 复用已建立的连接。
-7. 强制卸载的可靠 fallback 是 `umount -f <mountpoint>`；`diskutil unmount force` 在 stale NFS 挂载上可能进入不可中断等待（`U` 状态）并卡死。
+1. The APFS sparsebundle is named `RemoteDrive`. After mounting it with `hdiutil attach`, it **automatically appears under "Locations" in the Finder sidebar**.
+2. sshfs sub-mounts are placed at `/Volumes/RemoteDrive/<name>`. With `-o nobrowse`, they do **not** appear as independent volumes in the Finder sidebar; Finder sees only the single `RemoteDrive` volume.
+3. Finder can directly browse remote files in the sub-mounts; expanding `RemoteDrive` shows the connection directories and their contents.
+4. The sequence of a foreground `sshfs -f` process, SIGTERM unmount, and `hdiutil detach` can achieve a clean exit.
+5. After killing the SSH transport process, `sshfs -o reconnect` can automatically re-establish the connection and keep the mount usable.
+6. When authentication fails or the remote path does not exist, FUSE-T's sshfs **hangs instead of exiting**. Therefore SSH ControlMaster must be used for pre-authentication and path preflight, and then sshfs reuses the established connection.
+7. The reliable fallback for forced unmount is `umount -f <mountpoint>`; `diskutil unmount force` may enter an uninterruptible wait (`U` state) and hang on a stale NFS mount.
 
-这些结论已经直接影响了架构：**sshfs 不再自己处理密码/主机密钥，而是先建立一条已认证的 SSH ControlMaster，sshfs 只负责文件系统层**。
+These conclusions have directly shaped the architecture: **sshfs no longer handles passwords/host keys itself; instead, an authenticated SSH ControlMaster is established first, and sshfs is responsible only for the filesystem layer**.
 
-## 2. 安装与签名校验
+## 2. Installation and Signature Verification
 
-在 guest 中下载并校验了两个官方 pkg：
+Downloaded and verified two official pkg files in the guest:
 
 ```text
 fuse-t-macos-installer-1.2.9.pkg
@@ -35,13 +35,13 @@ sshfs-macos-installer-1.0.2.pkg
   notarized by Apple
 ```
 
-安装内容：
+Installed contents:
 
-- `/Library/Application Support/fuse-t/`：`bin/go-nfsv4`、`lib/libfuse-t-1.2.9.dylib`、头文件、pkgconfig。
-- `/Library/Frameworks/fuse_t.framework`。
-- `/usr/local/bin/sshfs`（FUSE-T 专用构建）。
+- `/Library/Application Support/fuse-t/`: `bin/go-nfsv4`, `lib/libfuse-t-1.2.9.dylib`, headers, pkgconfig.
+- `/Library/Frameworks/fuse_t.framework`.
+- `/usr/local/bin/sshfs` (FUSE-T-specific build).
 
-安装需要管理员权限。通过 SSH 后台会话调用 `osascript ... with administrator privileges` 时，如果屏幕已锁定，会返回 `-60007 interaction not allowed`；在 VM 的 Terminal 窗口里执行 `sudo installer` 则可以正常输入密码。安装完成后：
+Installation requires administrator privileges. When invoking `osascript ... with administrator privileges` through an SSH background session, if the screen is locked, it returns `-60007 interaction not allowed`; running `sudo installer` in a Terminal window in the VM allows the password to be entered normally. After installation:
 
 ```text
 $ /usr/local/bin/sshfs -V
@@ -50,18 +50,18 @@ fuse: no mount point
 SSHFS version 2.9
 ```
 
-FUSE-T 的 sshfs 运行时进程结构：
+FUSE-T sshfs runtime process structure:
 
 ```text
 sshfs -f ... /Volumes/RemoteDrive/<name>
 └── go-nfsv4 --volname <name> --dontbrowse=true /Volumes/RemoteDrive/<name>
 ```
 
-`sshfs` 内部再启动一个 `ssh -x -a ...` 传输进程。`go-nfsv4` 是 FUSE-T 的本地 NFS server，挂载在系统里表现为一个 NFS volume。
+`sshfs` internally starts another `ssh -x -a ...` transport process. `go-nfsv4` is FUSE-T's local NFS server, which appears to the system as an NFS volume.
 
-## 3. Finder「位置」验证
+## 3. Finder "Locations" Validation
 
-### 3.1 sparsebundle 创建与挂载
+### 3.1 Creating and Mounting the sparsebundle
 
 ```bash
 IMG="$HOME/RemoteDrive.sparsebundle"
@@ -70,48 +70,48 @@ hdiutil create -size 1g -fs APFS -volname RemoteDrive \
 hdiutil attach "$IMG" -noautoopen
 ```
 
-结果：
+Result:
 
 ```text
 /dev/disk6s1 on /Volumes/RemoteDrive (apfs, local, nodev, nosuid,
   journaled, noowners, mounted by macvm)
 ```
 
-`/Volumes` 本身不可写，普通用户不能预先创建 `/Volumes/RemoteDrive`。因此不要使用显式 `-mountpoint`，而是依赖 `hdiutil` 按卷名自动挂载到 `/Volumes/RemoteDrive`。
+`/Volumes` itself is not writable, and an ordinary user cannot pre-create `/Volumes/RemoteDrive`. Therefore do not use an explicit `-mountpoint`; instead, rely on `hdiutil` automatically mounting at `/Volumes/RemoteDrive` based on the volume name.
 
-### 3.2 侧边栏结果
+### 3.2 Sidebar Result
 
-挂载前，Finder 侧边栏 `Locations` 下的条目：
+Before mounting, the entries under `Locations` in the Finder sidebar:
 
 ```text
 Recents, Shared, Favorites, Applications, Desktop, Documents, Downloads,
 Locations, iCloud Drive, macvm, Macintosh HD, Guest, AirDrop, ...
 ```
 
-挂载后：
+After mounting:
 
 ```text
 ..., Locations, iCloud Drive, macvm, Macintosh HD, Guest, RemoteDrive, AirDrop, ...
 ```
 
-**RemoteDrive 出现在 Locations 中**。使用 `hdiutil attach ... -nobrowse` 时则不会出现。因此产品的 sparsebundle 必须**不加** `-nobrowse`；只有 sshfs 子挂载才加 `-o nobrowse`。
+**RemoteDrive appears in Locations**. When using `hdiutil attach ... -nobrowse`, it does not appear. Therefore the product's sparsebundle must **not** include `-nobrowse`; only sshfs sub-mounts add `-o nobrowse`.
 
-卸载后 RemoteDrive 从侧边栏消失；重新 attach 后再次出现，行为可重复。
+After unmounting, RemoteDrive disappears from the sidebar; after re-attaching, it appears again, and the behavior is repeatable.
 
-### 3.3 Finder 浏览子挂载
+### 3.3 Browsing a Sub-mount in Finder
 
-在 `/Volumes/RemoteDrive/loopback` 上挂载 sshfs 后，用 Finder 打开该目录：
+After mounting sshfs on `/Volumes/RemoteDrive/loopback`, open that directory in Finder:
 
-- Finder 窗口标题为 `loopback`；
-- 侧边栏 Locations 仍然只有 `RemoteDrive`，没有独立的 `loopback` 卷；
-- 内容列表显示远端目录里的文件（`rd-write-test.txt`、`remotedrive-phase0` 等）；
-- `RemoteDrive` 行有 Eject 按钮。
+- The Finder window title is `loopback`;
+- Locations in the sidebar still contains only `RemoteDrive`, with no independent `loopback` volume;
+- The content list shows files in the remote directory (`rd-write-test.txt`, `remotedrive-phase0`, etc.);
+- The `RemoteDrive` row has an Eject button.
 
-这证明「Finder 里一个 RemoteDrive 卷 + 下面多个连接目录」的产品形态成立。
+This proves that the product form of "one RemoteDrive volume in Finder + multiple connection directories underneath" is viable.
 
-## 4. sshfs 子挂载与生命周期
+## 4. sshfs Sub-mounts and Lifecycle
 
-### 4.1 挂载命令
+### 4.1 Mount Command
 
 ```bash
 mkdir -p /Volumes/RemoteDrive/loopback
@@ -126,89 +126,89 @@ mkdir -p /Volumes/RemoteDrive/loopback
   /Volumes/RemoteDrive/loopback
 ```
 
-挂载表：
+Mount table:
 
 ```text
 fuse-t:/loopback on /Volumes/RemoteDrive/loopback
   (nfs, nodev, nosuid, nobrowse, mounted by macvm)
 ```
 
-要点：
+Key points:
 
-- `-o nobrowse` 被 FUSE-T 接受，并出现在 mount options 中；
-- `-o volname=<name>` 决定 `fuse-t:/<name>` 的卷标；
-- 读写测试成功；
-- 挂载点必须是已存在且为空的目录。
+- `-o nobrowse` is accepted by FUSE-T and appears in the mount options;
+- `-o volname=<name>` determines the volume label of `fuse-t:/<name>`;
+- Read/write tests succeed;
+- The mount point must be an existing empty directory.
 
-### 4.2 SIGTERM 卸载
+### 4.2 SIGTERM Unmount
 
 ```bash
 kill -TERM <sshfs-pid>
 ```
 
-结果：sshfs 在约 1 秒内退出，NFS 子挂载消失，挂载点恢复为空目录。`hdiutil detach /Volumes/RemoteDrive` 随后成功。
+Result: sshfs exits within about 1 second, the NFS sub-mount disappears, and the mount point becomes an empty directory again. `hdiutil detach /Volumes/RemoteDrive` then succeeds.
 
-### 4.3 子挂载存在时 detach 父卷
+### 4.3 Detaching the Parent Volume While Sub-mounts Exist
 
-在 sshfs 子挂载仍活动时：
+While the sshfs sub-mount is still active:
 
 ```text
 $ hdiutil detach /Volumes/RemoteDrive
 hdiutil: couldn't unmount "disk6" - Resource busy
 ```
 
-因此应用必须先卸载所有子挂载，再 detach sparsebundle。Finder 的 Eject 按钮也受同一限制；产品需要提供「Disconnect All」，并考虑后续用 DiskArbitration 拦截 Eject。
+Therefore the app must first unmount all sub-mounts, then detach the sparsebundle. Finder's Eject button is subject to the same restriction; the product needs to provide "Disconnect All" and consider intercepting Eject with DiskArbitration later.
 
-### 4.4 SIGKILL 与 stale mount
+### 4.4 SIGKILL and Stale Mount
 
-如果直接 `SIGKILL` 掉 `go-nfsv4`（而不是 SIGTERM sshfs）：
+If `go-nfsv4` is `SIGKILL`ed directly (instead of SIGTERMing sshfs):
 
-- sshfs 退出；
-- NFS 挂载仍然留在系统里；
-- 访问挂载点会 hang；
-- `diskutil unmount force` 进程进入 `U`（uninterruptible wait）状态并卡住；
-- `umount -f /Volumes/RemoteDrive/loopback` 以普通用户身份执行成功，挂载消失。
+- sshfs exits;
+- The NFS mount remains in the system;
+- Accessing the mount point hangs;
+- The `diskutil unmount force` process enters `U` (uninterruptible wait) and hangs;
+- `umount -f /Volumes/RemoteDrive/loopback` succeeds when executed as an ordinary user, and the mount disappears.
 
-**设计结论**：
+**Design conclusions**:
 
-- 正常卸载只对 sshfs 发 SIGTERM；
-- 不要主动 SIGKILL `go-nfsv4`；
-- 如果出现 stale mount，清理顺序是：SIGTERM sshfs → 等待 → SIGTERM `go-nfsv4 --volname <name>` → `umount -f`；
-- `diskutil unmount force` 必须带超时，不能阻塞主线程；不要把 `diskutil` 作为唯一 fallback。
+- Normal unmount only sends SIGTERM to sshfs;
+- Do not actively SIGKILL `go-nfsv4`;
+- If a stale mount occurs, the cleanup order is: SIGTERM sshfs → wait → SIGTERM `go-nfsv4 --volname <name>` → `umount -f`;
+- `diskutil unmount force` must have a timeout and must not block the main thread; do not use `diskutil` as the only fallback.
 
-### 4.5 重连
+### 4.5 Reconnect
 
-在 `-o reconnect` 下，找到 sshfs 启动的 `ssh -x -a ...` 传输进程并 `kill -KILL`：
+With `-o reconnect`, find the `ssh -x -a ...` transport process started by sshfs and `kill -KILL` it:
 
-- sshfs 保持存活；
-- 出现新的 `ssh` 进程和新的本地端口；
-- NFS 挂载保持；
-- 新的写入/读取成功。
+- sshfs remains alive;
+- A new `ssh` process and a new local port appear;
+- The NFS mount remains;
+- New writes/reads succeed.
 
-这说明网络抖动或 SSH 传输中断可以通过 `-o reconnect` 恢复。但应用仍需要 supervisor 监控；ControlMaster 模式下如果 master 死了，sshfs 的 ssh 子进程可能无法自行恢复，需要重启 master 并重新挂载。
+This shows that network jitter or SSH transport interruptions can be recovered with `-o reconnect`. However, the app still needs a supervisor to monitor it; in ControlMaster mode, if the master dies, sshfs's ssh child process may not be able to recover on its own, and the master needs to be restarted and the mount recreated.
 
-## 5. 认证与预检（关键发现）
+## 5. Authentication and Preflight (Key Findings)
 
-### 5.1 FUSE-T sshfs 在失败时会卡住
+### 5.1 FUSE-T sshfs Hangs on Failure
 
-两种场景：
+Two scenarios:
 
-1. 密码认证失败（错误密码）；
-2. 远端路径不存在。
+1. Password authentication fails (wrong password);
+2. The remote path does not exist.
 
-表现一致：
+The symptoms are consistent:
 
-- 没有形成挂载；
-- `sshfs` 进程仍在；
-- `go-nfsv4` 子进程在；
-- `sample` 显示主线程在 `fuse_unmount` → `wait4`，另一个线程在 `fuse_mount_core_wait` → `recvfrom`；
-- 不会自动退出，也不会打印明确错误。
+- No mount is created;
+- The `sshfs` process is still running;
+- The `go-nfsv4` child process exists;
+- `sample` shows the main thread in `fuse_unmount` → `wait4`, and another thread in `fuse_mount_core_wait` → `recvfrom`;
+- It does not exit automatically, nor does it print a clear error.
 
-这对 GUI 应用是致命的：不能把「启动 sshfs」当作「连接成功」。必须有超时和清理。
+This is fatal for a GUI app: "starting sshfs" cannot be treated as "connection succeeded". Timeouts and cleanup are mandatory.
 
-### 5.2 解决方案：SSH ControlMaster 预认证
+### 5.2 Solution: SSH ControlMaster Pre-authentication
 
-先用普通 `ssh` 建立一条 master 连接，完成认证和远端路径检查；sshfs 只复用这条连接。
+First use a regular `ssh` to establish a master connection, completing authentication and remote path checks; sshfs only reuses this connection.
 
 ```bash
 SOCK=/tmp/rd-loop.sock
@@ -227,7 +227,7 @@ ssh -S "$SOCK" -o BatchMode=yes macvm@localhost \
   "test -d /Users/macvm/Downloads && echo DIR_OK"
 ```
 
-然后：
+Then:
 
 ```bash
 /usr/local/bin/sshfs -f \
@@ -241,9 +241,9 @@ ssh -S "$SOCK" -o BatchMode=yes macvm@localhost \
   /Volumes/RemoteDrive/loopback
 ```
 
-验证结果：master 建立后，sshfs 通过 `ControlPath` 复用连接，挂载成功，读写成功；进程树中可以看到 sshfs 的 `ssh` 子进程带有 `-oControlPath=...`。
+Validation result: after the master is established, sshfs reuses the connection through `ControlPath`, the mount succeeds, and reads/writes succeed; in the process tree, sshfs's `ssh` child process can be seen with `-oControlPath=...`.
 
-密码认证的预检：
+Preflight for password authentication:
 
 ```bash
 DISPLAY=NONE SSH_ASKPASS=/path/to/askpass \
@@ -257,11 +257,11 @@ ssh -M -S "$SOCK" -N -f \
   macvm@localhost
 ```
 
-错误密码时：`ssh` 直接返回 255，askpass 被调用一次，socket 不会生成，**不会卡住**。应用可以据此显示「认证失败」，而不启动 sshfs。
+With a wrong password: `ssh` returns 255 directly, askpass is called once, the socket is not created, and **it does not hang**. The app can use this to display "authentication failed" without starting sshfs.
 
-### 5.3 askpass 行为
+### 5.3 askpass Behavior
 
-直接用 `ssh` 验证：
+Validate directly with `ssh`:
 
 ```bash
 DISPLAY=NONE SSH_ASKPASS=/tmp/rd-askpass.sh \
@@ -274,7 +274,7 @@ ssh -o PubkeyAuthentication=no \
   macvm@localhost true
 ```
 
-askpass 脚本收到的 prompt：
+Prompt received by the askpass script:
 
 ```text
 The authenticity of host 'localhost (::1)' can't be established.
@@ -284,37 +284,37 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])?
 macvm@localhost's password:
 ```
 
-返回 `yes` 后，host key 被写入 known_hosts（默认端口 22 时条目是 `localhost ssh-ed25519 ...`，不是 `[localhost]:22`）。`ssh-keygen -F localhost -f <file>` 可以查到。
+After returning `yes`, the host key is written to known_hosts (for the default port 22, the entry is `localhost ssh-ed25519 ...`, not `[localhost]:22`). `ssh-keygen -F localhost -f <file>` can find it.
 
-但在 FUSE-T sshfs 上直接使用 askpass，密码错误时会触发 5.1 的卡死。因此 askpass 只用于 **ControlMaster 的预认证**，不直接用于 sshfs。
+However, using askpass directly with FUSE-T sshfs triggers the hang described in 5.1 when the password is wrong. Therefore askpass is used only for **ControlMaster pre-authentication**, never directly for sshfs.
 
-### 5.4 FUSE-T 选项解析的逗号问题
+### 5.4 Comma Issue in FUSE-T Option Parsing
 
-以下写法：
+The following form:
 
 ```text
 -o PreferredAuthentications=password,keyboard-interactive
 ```
 
-会被 FUSE-T 的选项解析器拆开，报：
+is split apart by FUSE-T's option parser, reporting:
 
 ```text
 fuse: unknown option `keyboard-interactive'
 ```
 
-并且进程清理会卡住。规避方式：
+And process cleanup hangs. Workarounds:
 
-- 对 sshfs 只传单值认证方式（通常不需要，因为 sshfs 走 ControlMaster）；
-- 对普通 `ssh` master 可以正常使用逗号列表（它不经过 FUSE 解析）。
+- Pass only single-value authentication methods to sshfs (usually unnecessary, because sshfs uses ControlMaster);
+- A regular `ssh` master can use comma-separated lists normally (it does not go through FUSE parsing).
 
-### 5.5 主机密钥预检
+### 5.5 Host Key Preflight
 
 ```bash
 ssh-keyscan -T 5 -p 22 localhost > keys.txt
 ssh-keygen -lf keys.txt
 ```
 
-输出示例：
+Example output:
 
 ```text
 3072 SHA256:kc/lym13mCAqm8rXReebTzzWHG5pu8hkFCYtH4Vlr/I localhost (RSA)
@@ -322,28 +322,28 @@ ssh-keygen -lf keys.txt
 256 SHA256:8tXrOfYEtcd9xS7pfYxjX6vVPNHdwHcz0zXv3P0yOto localhost (ECDSA)
 ```
 
-使用应用自己的 known_hosts + `StrictHostKeyChecking=yes` 验证成功。产品应自己管理 known_hosts（例如 `~/Library/Application Support/RemoteDrive/known_hosts`），不要依赖用户的 `~/.ssh/known_hosts`。
+Verification using the app's own known_hosts + `StrictHostKeyChecking=yes` succeeds. The product should manage its own known_hosts (for example `~/Library/Application Support/RemoteDrive/known_hosts`) and not rely on the user's `~/.ssh/known_hosts`.
 
-## 6. 虚拟机测试环境注意事项
+## 6. Virtual Machine Test Environment Notes
 
-- VM 屏幕锁定时，Authorization Services 的管理员授权会失败（`-60007`），agent-desktop 的 AX 也会变得不可读。解锁后再执行安装/UI 测试。
-- `caffeinate -d -u -t 7200` 可以在解锁后保持屏幕常亮，避免 5 分钟自动锁屏打断测试。
-- 通过 SSH 启动 GUI 程序要用 `open -a Terminal ...`；直接在 SSH 会话里运行 `osascript` 的 `do shell script with administrator privileges` 在锁屏/后台会话下不可靠。
-- `agent-desktop` 的 AX snapshot/click 在 VM 里可用；Finder 的 sidebar treeitem 可以直接读取，用来做自动化验收。截图需要 Screen Recording 权限，但本阶段用 AX 已经足够。
+- When the VM screen is locked, administrator authorization through Authorization Services fails (`-60007`), and `agent-desktop`'s AX also becomes unreadable. Unlock first, then run installation/UI tests.
+- `caffeinate -d -u -t 7200` can keep the screen awake after unlocking, preventing the 5-minute automatic lock from interrupting tests.
+- To launch GUI programs over SSH, use `open -a Terminal ...`; running `osascript`'s `do shell script with administrator privileges` directly in an SSH session is unreliable when the screen is locked or in a background session.
+- agent-desktop's AX snapshot/click works in the VM; Finder's sidebar treeitem can be read directly for automated acceptance. Screenshots require Screen Recording permission, but AX is sufficient at this stage.
 
-## 7. 对架构的直接影响
+## 7. Direct Impact on Architecture
 
-1. **认证层与文件系统层分离**：SSH ControlMaster 负责认证、主机密钥、远端路径检查；sshfs 只负责挂载。
-2. **连接状态机必须有超时**：`preflight → mounting → mounted`，mounting 超过 10 秒未出现在 mount table 就清理并报错。
-3. **清理顺序固定**：SIGTERM sshfs → 等待 → 清理 `go-nfsv4` → `umount -f` → `ssh -O exit`。
-4. **不要解析 `mount` 文本**：用 `getmntinfo`/`statfs` 判断挂载点，避免空格/转义问题。
-5. **Finder 卷名冲突要检测**：如果系统里已有名为 `RemoteDrive` 的卷，sparsebundle 会挂到 `/Volumes/RemoteDrive 1`；应用必须检测并报错，而不是继续在错误路径上挂载。
-6. **Eject 需要产品级处理**：Finder 的 Eject 在子挂载活动时会失败；MVP 提供「Disconnect All」，后续可用 DiskArbitration 拦截。
-7. **FUSE-T 是运行时依赖**：安装需要管理员权限；商业分发需要 FUSE-T 商业许可。应用应做安装向导/检测，而不是假设已安装。
+1. **Separate the authentication layer from the filesystem layer**: SSH ControlMaster handles authentication, host keys, and remote path checks; sshfs only handles mounting.
+2. **The connection state machine must have timeouts**: `preflight → mounting → mounted`; if mounting does not appear in the mount table within 10 seconds, clean up and report an error.
+3. **Fixed cleanup order**: SIGTERM sshfs → wait → clean up `go-nfsv4` → `umount -f` → `ssh -O exit`.
+4. **Do not parse `mount` text**: use `getmntinfo`/`statfs` to determine mount points, avoiding whitespace/escaping issues.
+5. **Detect Finder volume name conflicts**: if a volume named `RemoteDrive` already exists in the system, the sparsebundle mounts at `/Volumes/RemoteDrive 1`; the app must detect this and report an error rather than continuing to mount at the wrong path.
+6. **Eject needs product-level handling**: Finder's Eject fails while sub-mounts are active; the MVP provides "Disconnect All", and DiskArbitration can be used to intercept it later.
+7. **FUSE-T is a runtime dependency**: installation requires administrator privileges; commercial distribution requires a FUSE-T commercial license. The app should provide an installation wizard/detection rather than assuming it is installed.
 
-## 8. 可复现的最小验收脚本（概念）
+## 8. Reproducible Minimal Acceptance Script (Concept)
 
-以下命令用于回归验证，不包含任何真实密码：
+The following commands are used for regression validation and contain no real passwords:
 
 ```bash
 # 1. sparsebundle
@@ -351,7 +351,7 @@ hdiutil create -size 1g -fs APFS -volname RemoteDrive \
   -type SPARSEBUNDLE "$HOME/RemoteDrive.sparsebundle" -quiet
 hdiutil attach "$HOME/RemoteDrive.sparsebundle" -noautoopen
 
-# 2. loopback SSH key（仅测试环境）
+# 2. loopback SSH key (test environment only)
 ssh-keygen -q -t ed25519 -f "$HOME/.ssh/loopback" -N ""
 cat "$HOME/.ssh/loopback.pub" >> "$HOME/.ssh/authorized_keys"
 chmod 600 "$HOME/.ssh/authorized_keys"
@@ -372,12 +372,12 @@ sshfs -f -o ControlPath="$SOCK" -o ControlMaster=no -o BatchMode=yes \
   -o nobrowse -o volname=loopback -o reconnect \
   macvm@localhost:"$HOME/Downloads" /Volumes/RemoteDrive/loopback
 
-# 5. 验证
+# 5. Verification
 mount | grep loopback
 ls /Volumes/RemoteDrive/loopback
-# Finder 侧边栏应只有 RemoteDrive，没有 loopback
+# The Finder sidebar should show only RemoteDrive, not loopback
 
-# 6. 卸载
+# 6. Unmount
 kill -TERM "$(pgrep -f 'sshfs -f .*loopback' | head -1)"
 ssh -S "$SOCK" -O exit macvm@localhost
 hdiutil detach /Volumes/RemoteDrive
