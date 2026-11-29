@@ -12,7 +12,7 @@ struct MountPointProbeTests {
 
     @Test func missingDirectoryIsReady() {
         let mountPoint = path()
-        #expect(MountPointProbe.inspect(mountPoint) == .ready)
+        #expect(MountPointProbe.inspect(mountPoint, timeout: 30) == .ready)
         #expect(!FileManager.default.fileExists(atPath: mountPoint))
     }
 
@@ -22,7 +22,7 @@ struct MountPointProbeTests {
             atPath: mountPoint,
             withIntermediateDirectories: true
         )
-        #expect(MountPointProbe.inspect(mountPoint) == .ready)
+        #expect(MountPointProbe.inspect(mountPoint, timeout: 30) == .ready)
         // The caller recreates the directory right before mounting; removing
         // the old one is what clears a dead FUSE-T dentry.
         #expect(!FileManager.default.fileExists(atPath: mountPoint))
@@ -37,7 +37,7 @@ struct MountPointProbeTests {
         )
         try Data("x".utf8).write(to: URL(fileURLWithPath: mountPoint + "/keep"))
 
-        #expect(MountPointProbe.inspect(mountPoint) == .nonEmpty)
+        #expect(MountPointProbe.inspect(mountPoint, timeout: 30) == .nonEmpty)
         #expect(FileManager.default.fileExists(atPath: mountPoint + "/keep"))
     }
 
@@ -49,7 +49,7 @@ struct MountPointProbeTests {
         )
         try Data().write(to: URL(fileURLWithPath: mountPoint + "/.DS_Store"))
 
-        #expect(MountPointProbe.inspect(mountPoint) == .ready)
+        #expect(MountPointProbe.inspect(mountPoint, timeout: 30) == .ready)
         #expect(!FileManager.default.fileExists(atPath: mountPoint))
     }
 

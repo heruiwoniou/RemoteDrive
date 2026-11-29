@@ -45,7 +45,7 @@ struct MountPointCleanupTests {
 
     @Test func removesEmptyMountPoint() throws {
         let path = try makeDirectory()
-        CleanupService.removeMountPointIfEmpty(path)
+        CleanupService.removeMountPointIfEmpty(path, timeout: 30)
         #expect(!FileManager.default.fileExists(atPath: path))
     }
 
@@ -59,7 +59,7 @@ struct MountPointCleanupTests {
             contents: Data()
         )
 
-        CleanupService.removeMountPointIfEmpty(path)
+        CleanupService.removeMountPointIfEmpty(path, timeout: 30)
         #expect(
             FileManager.default.fileExists(
                 atPath: (path as NSString).appendingPathComponent(".DS_Store")

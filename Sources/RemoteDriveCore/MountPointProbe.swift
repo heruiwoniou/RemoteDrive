@@ -40,13 +40,21 @@ public enum MountPointProbe {
 
         let box = OutcomeBox()
         let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            box.outcome = probe(path)
+        // A dedicated thread rather than the global queue: under heavy load
+        // (CI runners, a busy app) a `.utility` worker can be scheduled later
+        // than the timeout, which turns a healthy mount point into a false
+        // "blocked" and strands the connection.
+        let worker = Thread {
+            let result = probe(path)
+            box.outcome = result
             Self.lock.lock()
             Self.inFlight.remove(path)
             Self.lock.unlock()
             finished.signal()
         }
+        worker.name = "RemoteDrive.mountPointProbe"
+        worker.stackSize = 128 * 1024
+        worker.start()
         guard finished.wait(timeout: .now() + timeout) == .success else {
             return .blocked
         }

@@ -296,7 +296,7 @@ public enum CleanupService {
     private static let rmdirLock = NSLock()
     private static var rmdirInFlight: Set<String> = []
 
-    public static func removeMountPointIfEmpty(_ mountPoint: String) {
+    public static func removeMountPointIfEmpty(_ mountPoint: String, timeout: TimeInterval = 3) {
         guard !MountTable.isMounted(mountPoint) else { return }
         rmdirLock.lock()
         let isNew = rmdirInFlight.insert(mountPoint).inserted
@@ -308,15 +308,21 @@ public enum CleanupService {
         // a dead FUSE-T mount, which used to wedge reconcile (and the teardown
         // helper) forever. Run it off the calling thread and bound the wait: a
         // leftover empty directory is harmless, a wedged startup is not.
+        // A dedicated thread rather than the global queue: under load the
+        // global queue can delay the worker past the timeout, so a healthy
+        // directory would stay behind.
         let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
+        let worker = Thread {
             rmdir(mountPoint)
             rmdirLock.lock()
             rmdirInFlight.remove(mountPoint)
             rmdirLock.unlock()
             finished.signal()
         }
-        _ = finished.wait(timeout: .now() + 3)
+        worker.name = "RemoteDrive.removeMountPoint"
+        worker.stackSize = 128 * 1024
+        worker.start()
+        _ = finished.wait(timeout: .now() + timeout)
     }
 
     /// Pids of `remotedrive-unmount` processes. A quit spawns one; a relaunch
