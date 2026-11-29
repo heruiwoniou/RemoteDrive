@@ -49,3 +49,8 @@ jobs:
             --title "RemoteDrive $TAG" \
             --generate-notes \
             $PRERELEASE
+      - name: Add the preview preamble to the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: Scripts/release-notes.sh "$TAG"

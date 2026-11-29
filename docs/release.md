@@ -137,14 +137,20 @@ gh release create v0.3.0-alpha.5 \
   build/RemoteDrive-0.3.0-universal.dmg \
   build/RemoteDrive-0.3.0-universal.dmg.sha256 \
   --title "RemoteDrive 0.3.0-alpha.5" --prerelease --generate-notes
+Scripts/release-notes.sh v0.3.0-alpha.5
 ```
 
-Verify that the release notes call out the ad-hoc signing limitation, the
-manual FUSE-T install, and the supported systems (macOS 13+, arm64/x86_64).
+`release-notes.sh` prepends the ad-hoc signing limitation, the separate FUSE-T
+install, the supported systems and the checksum command. The release workflow
+runs it automatically, so automated and manual releases get the same preamble;
+it is idempotent, and `--check` verifies the body without changing it.
 
 ## 5. After publishing
 
 - Install the DMG on a clean VM or user account and repeat the launch check.
+- Confirm the release body starts with the preview preamble (the workflow adds
+  it with `Scripts/release-notes.sh`) and that the generated "What's Changed"
+  section below it matches this release.
 - Confirm the published release is visible to the update checker (prereleases
   are included), and that its tag matches `RemoteDriveVersion` inside the app.
 - Update the Homebrew cask or download links if they exist.

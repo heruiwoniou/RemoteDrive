@@ -15,6 +15,7 @@ Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
 Scripts/changelog.sh            # Generate/check CHANGELOG entries from merged PRs and type/* labels
 Scripts/release.sh              # Prepare and publish a release (see docs/release.md)
+Scripts/release-notes.sh        # Prepend the preview preamble to a GitHub release
 Scripts/sign-and-notarize.sh    # Developer ID signing + notarization (needs a certificate)
 Scripts/uninstall.sh            # Uninstall from this Mac (--purge also deletes data)
 Scripts/install-vm-app.sh       # Build and install to the test VM, ~ /Applications/RemoteDrive.app
@@ -232,6 +233,9 @@ changes with real input.
   section would be empty (`--allow-empty` is only for artifact-only releases),
   or when the tree is not clean/main is not up to date. Do not hand-edit a
   generated section.
+- `release.yml` and `release.sh` run `Scripts/release-notes.sh` after publishing;
+  it prepends the ad-hoc signing, FUSE-T and supported-system notes and is
+  idempotent. Manual releases must run it explicitly.
 
 **Launch order**
 

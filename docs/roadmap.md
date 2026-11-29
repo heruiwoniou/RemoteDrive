@@ -113,7 +113,7 @@ Scripts/
 - [x] `StaleStateReconciler` cleans up leftover mounts and state after a crash
 - [x] Automatic leftover-mount cleanup: when a connection hits `staleMount`, clean up that mount point
   precisely and then reconnect; fall back to DiskArbitration when `umount` is refused (phase-2 §5.12)
-- [x] XCTest / swift-testing (`swift test`, 88 tests)
+- [x] XCTest / swift-testing (`swift test`, 103 tests)
 - [x] Login item (`SMAppService`, the toggle on the preferences 「通用」 (General) page)
 - [x] `~/.ssh/config` host-alias connections (GUI editor + `remotedrivectl --ssh-config` / `ssh-hosts`)
 - [x] Preferences window (General / New Connection / Advanced pages, including opening the main window at launch)
@@ -196,8 +196,8 @@ Scripts/
 **In progress** (0.3.0-alpha developer preview): universal arm64/x86_64 build, `VERSION`-driven
 versioning, `Scripts/build-dmg.sh` (now including the uninstaller), a tag-triggered GitHub release
 workflow, MIT license, third-party notices, bilingual user-facing docs, a privacy policy, a
-Developer ID signing/notarization script, a VM upgrade-preservation test and an in-app update check
-(see `docs/release.md`).
+Developer ID signing/notarization script, a VM upgrade-preservation test, a label-driven changelog,
+a release script that verifies the published DMG and an in-app update check (see `docs/release.md`).
 
 **Tasks**:
 
@@ -222,6 +222,9 @@ Developer ID signing/notarization script, a VM upgrade-preservation test and an 
 - [ ] Clean-VM test matrix: macOS 14/15/26, arm64 + Intel (CI only proves the Intel slice builds).
 - [x] Upgrade test: `Scripts/vm-upgrade-test.sh` checks that connections, secrets and autoConnect
       mounts survive a bundle swap; run it for every release.
+- [x] Release tooling: `type/*` PR labels drive `Scripts/changelog.sh`; `Scripts/release.sh` runs the
+      checks, commits the changelog, tags, waits for the workflow and verifies the DMG; the preview
+      preamble is added by `Scripts/release-notes.sh`.
 
 **Acceptance criteria**:
 
