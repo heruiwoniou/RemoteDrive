@@ -9,7 +9,7 @@ The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / 
 
 ```bash
 swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
-swift test                      # swift-testing unit tests (currently 82)
+swift test                      # swift-testing unit tests (currently 86)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/install-vm-app.sh       # Build and install to the test VM, ~ /Applications/RemoteDrive.app
@@ -176,8 +176,11 @@ changes with real input.
 - Connection names are path components: `/`, `:`, `,`, `\` and whitespace runs become `-`, names are NFC, truncated
   to 64 characters, and collisions get a case-insensitive ` (2)` suffix. Renaming rules live in `ConnectionName`;
   do not build mount-point paths from the raw `Connection.name`.
-- A volume-name conflict (`SparsebundleError.volumeNameConflict`) is reported through `SetupStatus.volumeIssue` and
-  shown on the setup page. Keep it visible: without it the sparsebundle silently attaches as "RemoteDrive 1".
+- `SparsebundleManager.isAttached()` must prove the volume at `/Volumes/RemoteDrive` belongs to our
+  sparsebundle (via `hdiutil info -plist`), not merely that the path is mounted. With a foreign disk at that
+  path, a path-only check mounts connections into it and quit-time cleanup detaches the user's disk. A
+  detected conflict is reported through `SetupStatus.volumeIssue` and shown on the setup page; the attach
+  is detached again so nothing is left behind.
 
 **Localization** (phase-2 §5.17)
 

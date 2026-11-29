@@ -47,7 +47,7 @@ precisely on the next connection.
 
 ```bash
 swift build
-swift test                                       # 82 swift-testing unit tests
+swift test                                       # 86 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

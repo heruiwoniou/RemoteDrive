@@ -6,7 +6,7 @@ A macOS menu-bar app: mount multiple SSH/SFTP remote directories under a single 
 ## Build and Verification
 
 ```bash
-swift build && swift test        # Unit tests must all pass (currently 82)
+swift build && swift test        # Unit tests must all pass (currently 86)
 Scripts/install-vm-app.sh        # Install to the test VM (macvm.host)
 Scripts/deploy-vm.sh             # Install the CLI + helpers to the VM's ~/bin
 ```

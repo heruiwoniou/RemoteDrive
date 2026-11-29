@@ -37,8 +37,56 @@ public final class SparsebundleManager {
         self.volumeURL = volumeURL
     }
 
+    /// True only when the volume at `/Volumes/RemoteDrive` is backed by *this*
+    /// sparsebundle. A plain mount-point check is not enough: another disk that
+    /// happens to be named `RemoteDrive` would look attached, so the app would
+    /// mount connections into a foreign volume and quit-time cleanup could
+    /// detach the user's disk. The owning image is resolved through
+    /// `hdiutil info`, which does not touch the mount.
     public func isAttached() -> Bool {
-        MountTable.isMounted(volumeURL.path)
+        guard MountTable.isMounted(volumeURL.path) else { return false }
+        return imageMountPoint() == MountTable.standardizedPath(volumeURL.path)
+    }
+
+    /// Mount point of `imageURL` as reported by `hdiutil info`, if attached.
+    /// `nil` when the image is not attached or `hdiutil` could not be read.
+    private func imageMountPoint() -> String? {
+        guard
+            let result = try? ProcessRunner.run(
+                executable: RemoteDrivePaths.hdiutil,
+                arguments: ["info", "-plist"],
+                timeout: 15
+            ),
+            result.succeeded,
+            let data = result.stdout.data(using: .utf8)
+        else { return nil }
+        return Self.imageMountPoint(imagePath: imageURL.path, plistData: data)
+    }
+
+    /// Parses `hdiutil info -plist` output and returns the mount point of the
+    /// image at `imagePath`. Kept static and pure so it can be unit-tested
+    /// without `hdiutil` or a real mount.
+    static func imageMountPoint(imagePath: String, plistData: Data) -> String? {
+        guard
+            let plist = try? PropertyListSerialization.propertyList(
+                from: plistData, options: [], format: nil
+            ) as? [String: Any],
+            let images = plist["images"] as? [[String: Any]]
+        else { return nil }
+        let target = MountTable.standardizedPath(imagePath)
+        for image in images {
+            guard
+                let path = image["image-path"] as? String,
+                MountTable.standardizedPath(path) == target,
+                let entities = image["system-entities"] as? [[String: Any]]
+            else { continue }
+            for entity in entities {
+                if let mountPoint = entity["mount-point"] as? String, !mountPoint.isEmpty {
+                    return MountTable.standardizedPath(mountPoint)
+                }
+            }
+        }
+        return nil
     }
 
     public func createIfNeeded() throws {
