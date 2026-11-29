@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Update check: "Check for Updates…" in the menu bar and Settings, plus an
+  optional daily GitHub Releases request (on by default). It compares the exact
+  release tag embedded as `RemoteDriveVersion`, sends no identifiers, and opens
+  the release page in the browser; in-place installation waits for a stable
+  signing identity.
+
 ## [0.3.0-alpha.3] - 2026-11-29
 
 ### Added

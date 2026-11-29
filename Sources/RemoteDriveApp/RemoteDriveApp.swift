@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         Task { @MainActor in
             AppModel.shared.start()
+            UpdateController.shared.start()
         }
         if PreferencesModel.shared.values.openMainWindowOnLaunch {
             showMainWindow()
@@ -130,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct MenuContent: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var updates = UpdateController.shared
 
     var body: some View {
         Button("显示 RemoteDrive 窗口") {
@@ -162,6 +164,12 @@ struct MenuContent: View {
         .keyboardShortcut(",", modifiers: .command)
         Button("复制诊断信息") { model.copyDiagnostics() }
         Divider()
+        Button(
+            updates.state == .checking ? "正在检查更新…" : "检查更新…"
+        ) {
+            updates.checkForUpdates()
+        }
+        .disabled(updates.state == .checking)
         Button("退出 RemoteDrive") {
             NSApp.terminate(nil)
         }

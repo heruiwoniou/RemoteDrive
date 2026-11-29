@@ -9,6 +9,8 @@ import Foundation
 public struct AppPreferences: Equatable, Sendable {
     /// Show the main window at launch; otherwise only the menu bar item shows.
     public var openMainWindowOnLaunch: Bool
+    /// Check GitHub Releases at most once a day and announce new versions.
+    public var automaticallyCheckForUpdates: Bool
     public var defaultRemotePath: String
     public var defaultReadOnly: Bool
     public var defaultAutoConnect: Bool
@@ -19,6 +21,7 @@ public struct AppPreferences: Equatable, Sendable {
 
     public init(
         openMainWindowOnLaunch: Bool = true,
+        automaticallyCheckForUpdates: Bool = true,
         defaultRemotePath: String = "~/",
         defaultReadOnly: Bool = false,
         defaultAutoConnect: Bool = false,
@@ -26,6 +29,7 @@ public struct AppPreferences: Equatable, Sendable {
         defaultServerAliveInterval: Int = 15
     ) {
         self.openMainWindowOnLaunch = openMainWindowOnLaunch
+        self.automaticallyCheckForUpdates = automaticallyCheckForUpdates
         self.defaultRemotePath = Self.sanitizeRemotePath(defaultRemotePath)
         self.defaultReadOnly = defaultReadOnly
         self.defaultAutoConnect = defaultAutoConnect
@@ -74,6 +78,7 @@ public struct AppPreferences: Equatable, Sendable {
 
     public enum Key {
         public static let openMainWindowOnLaunch = "pref.openMainWindowOnLaunch"
+        public static let automaticallyCheckForUpdates = "pref.automaticallyCheckForUpdates"
         public static let defaultRemotePath = "pref.defaultRemotePath"
         public static let defaultReadOnly = "pref.defaultReadOnly"
         public static let defaultAutoConnect = "pref.defaultAutoConnect"
@@ -99,6 +104,10 @@ public struct AppPreferences: Equatable, Sendable {
                 Key.openMainWindowOnLaunch,
                 fallback.openMainWindowOnLaunch
             ),
+            automaticallyCheckForUpdates: bool(
+                Key.automaticallyCheckForUpdates,
+                fallback.automaticallyCheckForUpdates
+            ),
             defaultRemotePath: string(
                 Key.defaultRemotePath,
                 fallback.defaultRemotePath
@@ -118,6 +127,10 @@ public struct AppPreferences: Equatable, Sendable {
 
     public func save(to defaults: UserDefaults = .standard) {
         defaults.set(openMainWindowOnLaunch, forKey: Key.openMainWindowOnLaunch)
+        defaults.set(
+            automaticallyCheckForUpdates,
+            forKey: Key.automaticallyCheckForUpdates
+        )
         defaults.set(defaultRemotePath, forKey: Key.defaultRemotePath)
         defaults.set(defaultReadOnly, forKey: Key.defaultReadOnly)
         defaults.set(defaultAutoConnect, forKey: Key.defaultAutoConnect)

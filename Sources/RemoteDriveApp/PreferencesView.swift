@@ -75,6 +75,29 @@ private struct GeneralPreferences: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Section {
+                Toggle(
+                    "自动检查更新",
+                    isOn: Binding(
+                        get: { preferences.values.automaticallyCheckForUpdates },
+                        set: { newValue in
+                            preferences.values.automaticallyCheckForUpdates = newValue
+                            UpdateController.shared.applyPreferenceChange()
+                        }
+                    )
+                )
+                .accessibilityLabel("自动检查更新")
+
+                Text("每天最多检查一次 GitHub Releases；只获取版本号，不发送设备标识。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button("检查更新…") {
+                    UpdateController.shared.checkForUpdates()
+                }
+            }
         }
         .formStyle(.grouped)
     }

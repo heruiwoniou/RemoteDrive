@@ -27,8 +27,11 @@ Once the license is accepted, migration to an Xcode project will be smooth (same
 Sources/RemoteDriveApp/
   RemoteDriveApp.swift   @main, MenuBarExtra, AppDelegate (windows, signals, quit cleanup)
   AppModel.swift         connection list, state machine, mount/unmount, host key and password prompts
+  UpdateController.swift update check scheduling, alerts, and the release-page handoff
   Views.swift            main window, connection rows, setup wizard, host key/password sheet, connection editor
 Sources/RemoteDriveCore/ (new)
+  AppVersion.swift          SemVer parsing and ordering for release tags
+  UpdateChecker.swift       GitHub Releases feed parsing and the network check
   MountEngine.swift         mount flow shared by CLI and App (including cancellation)
   AskpassServer.swift        Unix socket server
   KeychainStore.swift        password/passphrase storage
@@ -58,7 +61,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Clean up stale mounts/state after a crash and restart | Implemented (`StaleStateReconciler`, same code path as CLI `cleanup` and `remotedrive-unmount`); when a connection encounters a stale mount it automatically performs targeted cleanup and reconnects; if `umount` is refused it falls back to DiskArbitration (see §5.12) |
 | Quitting while a mount is in progress (e.g. the password sheet has not been filled in) | Implemented: cancels and cleans up, quits in about 100 ms |
 | Immediate restart after quit | Implemented: old connections are cleaned up, and the new instance's mounts are protected and retried automatically |
-| Unit tests (swift-testing) | Implemented, 88 tests (`swift test`) |
+| Unit tests (swift-testing) | Implemented, 103 tests (`swift test`) |
 | Login item (SMAppService) | Implemented: the "登录时启动" ("Launch at login") switch on the "通用" ("General") page of preferences, `register`/`unregister`, status copy, and `requiresApproval` guidance (see §5.9) |
 | Preferences window | Implemented: standalone "RemoteDrive 设置" ("RemoteDrive Settings") window (menu "设置…" ("Settings…") / ⌘, plus the gear button in the main window), with three tabs: "通用" (General, login item and open main window at launch), "新建连接" (New Connection, default remote path, read-only, auto-connect, reconnect on disconnect, keep-alive interval), and "高级" (Advanced, open logs/run state directories, restore defaults). Values are written to `UserDefaults` immediately (`pref.*`), and the new-connection editor pre-fills from them (see §5.13) |
 | Launch behavior | Implemented: when `pref.openMainWindowOnLaunch` is off, launch leaves only the menu-bar icon; launching the app again via `open`/Finder calls `applicationShouldHandleReopen` to open the main window |
@@ -66,6 +69,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Finder Eject coordination | Implemented (MVP+): the app registers DiskArbitration unmount/eject approvals; when there are still sub-mounts inside the volume it refuses with a Chinese dissenter (Finder shows the reason), and at the same time automatically runs "全部断开" ("Disconnect All"), so the user's next eject succeeds; the volume path comes from the DA description, and the sub-mount count reads only the mount table (see §5.15) |
 | Copy Diagnostics | Implemented: "复制诊断信息" ("Copy Diagnostics") in the main-window footer and the menu-bar menu builds a plain-text report (app/macOS/FUSE-T/sshfs versions, mount table, connection metadata, last 120 lines of each log), redacts credential-looking values, copies it to the pasteboard, and saves it under `~/Library/Logs/RemoteDrive/diagnostics-<timestamp>.txt` (0600); `unmount.log` rotates at 256 KB keeping two archives (see §5.16) |
 | Connection-name rules | Implemented: `/`, `:`, `,`, `\` and whitespace runs become `-`; NFC normalization, 64-character truncation, case-insensitive collision suffix `(2)`, `(3)`…; runtime paths never contain whitespace (see §5.16) |
+| Update check | Implemented: "检查更新…" ("Check for Updates…") in the menu and Settings, an optional daily GitHub Releases check (default on), SemVer comparison against the exact embedded tag, and an alert that opens the release page; it never downloads or installs in place (see §5.21) |
 | Localization | Implemented (MVP): English and Simplified Chinese UI selected by the system language; `Resources/{en,zh-Hans}.lproj/Localizable.strings` are copied into `Contents/Resources` by `Scripts/build-app.sh`; menu, main window, setup, sheets, connection editor, preferences, status labels, alerts, and the Finder eject dissenter are translated. Low-level mount-layer error descriptions remain Chinese (see §5.17 and §6) |
 | Cancel an in-progress connection | Implemented: while a row is connecting, its play button becomes "取消连接" ("Cancel Connection") (the menu item also disconnects); the cancel reuses the disconnect path, drops the in-flight engine, and `MountEngine` stops at the next stage boundary (see §5.18) |
 | Mount-point inspection | Implemented: `MountPointProbe` uses a bounded `rmdir(2)` probe instead of `readdir`, so a dead FUSE-T dentry that vanished from `getmntinfo` can no longer block a mount forever; an empty stale directory is removed and recreated (see §5.18) |
@@ -86,12 +90,15 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Delete connection (context menu) | menu item "删除" ("Delete") takes effect; removed from both the list and `connections.json` |
 | Finder browsing | `/Volumes/RemoteDrive` opens in Finder; the subdirectory `loopback` is browsable (1 item) |
 | CLI regression | `Scripts/vm-phase1-test.sh` passes all 35 tests |
-| Unit tests | `swift test` passes all 88 tests (available after accepting the Xcode 27.2 license) |
+| Unit tests | `swift test` passes all 103 tests (available after accepting the Xcode 27.2 license) |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
 | Preferences window (three pages) | the gear button in the main window opens "RemoteDrive 设置" ("RemoteDrive Settings"); in the AX tree the `tablist` has three `radiobutton`s, "通用"/"新建连接"/"高级" (General/New Connection/Advanced); "通用" shows two switches, the login item and "启动时打开主窗口" ("Open main window at launch"); "新建连接" shows the default remote path text box, three default switches, and the keep-alive interval `incrementor`; "高级" shows "打开日志文件夹" ("Open logs folder"), "打开运行状态文件夹" ("Open run state folder"), and "恢复默认设置" ("Restore defaults") |
 | Preferences persistence | changed the default remote path to `/srv/data` (real keyboard input; `set-value` does not commit SwiftUI bindings) and enabled "默认只读挂载" ("Mount read-only by default") and "默认启动时自动连接" ("Auto-connect at launch by default"): `defaults read com.remotedrive.app` shows the corresponding `pref.*` keys; after restarting the app the UI still shows these values |
+| Update check (manual) | with automatic checks off and no `update.lastCheck`, Settings → "Check for Updates…" performs the GitHub request and writes `update.lastCheck`; the modal alert panel appears on screen (CGWindowList shows a 202-point panel). The alert's text is not exposed by the AX tool in this VM, so its contents are covered by code review and the string tables |
+| Update check (automatic) | with the switch on and the timestamp deleted, a check runs about 20 seconds after launch and writes `update.lastCheck` (no alert because the newest release equals the running build); with the switch off and the timestamp deleted, no request is made within 35 seconds |
+| Update check (newer release) | installed a build tagged `v0.3.0-alpha.0`: the automatic check recorded `update.notifiedTag = v0.3.0-alpha.3` and presented the alert panel, proving the feed is read end to end and a tag is auto-announced once |
 | New-connection prefill | create a new connection using the preferences above: the editor sheet's "远端路径" ("Remote path") is prefilled with `/srv/data`, and "只读挂载" ("Mount read-only") and "启动时自动连接" ("Auto-connect at launch") are both checked |
 | Restore defaults | "高级" (Advanced) → "恢复默认设置" (Restore defaults) pops up a confirmation alert (Cancel/Restore); after clicking Restore, `pref.*` returns to `~/`, read-only and auto-connect are off, reconnect on disconnect is on, keep-alive is 15 seconds, and the "新建连接" page refreshes in sync |
 | Launch without opening the window | turn off "启动时打开主窗口"; quit and restart: the app process is running but `list-windows` is empty; running `open RemoteDrive.app` again triggers `applicationShouldHandleReopen` and the main window appears (this is the only reliable way to get the window back after it has been closed; see §5.4) |
@@ -731,6 +738,39 @@ mount. This was reproduced on the VM by installing a new build while the old app
 
 **Pitfall**: detach the whole disk, not a partition. `hdiutil detach /dev/disk5s1` can report success
 while the image stays attached; only detaching `/dev/disk5` releases it.
+
+### 5.21 Update checks must compare the release tag, not `CFBundleShortVersionString`
+
+**Problem**: every 0.3.0 prerelease shares `CFBundleShortVersionString = 0.3.0`, so comparing it with
+the GitHub tag `v0.3.0-alpha.3` reports the installed app as *newer* than the release (SemVer sorts a
+release after its prereleases). The app would never see an alpha update, and a manual check would claim
+it is up to date.
+
+**Solution**: `Scripts/build-app.sh` embeds `RemoteDriveVersion`:
+
+- when `HEAD` has an exact `v*` tag (the release workflow checks out the tag), it is that tag without
+  the `v` (`0.3.0-alpha.3`);
+- otherwise it falls back to `VERSION`, which is correct for local builds that are not released.
+
+`UpdateChecker` compares `RemoteDriveVersion`; Diagnostics prints the same value. CI asserts that an
+untagged build has `RemoteDriveVersion == VERSION`, and the release workflow asserts it equals the tag.
+
+**Feed selection**: the checker reads `GET /repos/heruiwoniou/RemoteDrive/releases` and keeps
+non-draft entries. `/releases/latest` cannot be used because GitHub excludes prereleases and every
+RemoteDrive release is one. Entries with an unparsable tag or a non-`github.com` page are skipped; if no
+usable entry remains, the check reports an error rather than "up to date".
+
+**Privacy and failure behavior**: requests use an ephemeral `URLSession` (no cookies or cache), a
+`User-Agent` containing only the app version, and no other headers with identity. A successful check
+stores a timestamp and the last announced tag in `UserDefaults`; automatic checks run at most once a
+day, and a version is announced automatically only once. Network and HTTP errors are reported only for
+manual checks and are otherwise silent.
+
+**Why no in-place install**: Sparkle 2 validates that an update has a valid code signature and that its
+designated requirement matches the installed app. Ad-hoc signatures have no Team ID and their
+designated requirement is pinned to the cdhash, which changes on every build, so a preview build cannot
+update itself reliably. The alert therefore opens the GitHub release page; Sparkle stays a Phase 4 item
+for after Developer ID signing (`docs/release.md` §6).
 
 ## 6. Known Gaps
 

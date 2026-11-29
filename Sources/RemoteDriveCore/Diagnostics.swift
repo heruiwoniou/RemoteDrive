@@ -186,7 +186,9 @@ public enum Diagnostics {
 
     private static func appVersion() -> String {
         let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        let short = info?[AppVersionInfo.infoKey] as? String
+            ?? info?["CFBundleShortVersionString"] as? String
+            ?? "dev"
         if let build = info?["CFBundleVersion"] as? String {
             return "\(short) (\(build))"
         }

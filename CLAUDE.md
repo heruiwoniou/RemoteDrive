@@ -6,7 +6,7 @@ A macOS menu-bar app: mount multiple SSH/SFTP remote directories under a single 
 ## Build and Verification
 
 ```bash
-swift build && swift test        # Unit tests must all pass (currently 88)
+swift build && swift test        # Unit tests must all pass (currently 103)
 Scripts/build-app.sh             # Debug app bundle (host architecture)
 Scripts/build-app.sh release     # Universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # Universal DMG + SHA-256 in build/
@@ -18,7 +18,10 @@ Scripts/vm-upgrade-test.sh       # Upgrade-preservation check inside the VM
 ```
 
 `VERSION` is the single source for `CFBundleShortVersionString`; `CFBundleVersion` is the git commit
-count. Do not hard-code version numbers in scripts or the plist. Release steps: `docs/release.md`.
+count. Do not hard-code version numbers in scripts or the plist. The update checker compares
+`RemoteDriveVersion` (the exact `v*` tag when the commit is tagged, otherwise `VERSION`), never
+`CFBundleShortVersionString`, because every 0.3.0 prerelease shares that marketing version.
+Release steps: `docs/release.md`.
 
 Changes that touch mounting/quit cleanup must be run through one "launch → quit → relaunch" round on the VM:
 after quitting there must be no leftover sub-mounts under `/Volumes/RemoteDrive/`, and after relaunching the
