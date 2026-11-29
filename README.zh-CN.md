@@ -125,6 +125,7 @@ App 与打包：
 Scripts/build-app.sh             # 调试构建 build/RemoteDrive.app
 Scripts/build-app.sh release     # 通用（arm64 + x86_64）发布构建
 Scripts/build-dmg.sh             # 生成通用 DMG 与 SHA-256
+swift Scripts/make-icon.swift    # 重新生成 Resources/AppIcon.icns
 Scripts/install-vm-app.sh        # 安装到测试 VM（macvm.host）
 Scripts/vm-quit-test.sh 3        # 在 VM 内跑退出清理回归
 Scripts/vm-upgrade-test.sh --new-app <bundle>   # 在 VM 内跑升级保留测试

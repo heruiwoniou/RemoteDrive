@@ -13,6 +13,7 @@ swift test                      # swift-testing unit tests (currently 103)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
+swift Scripts/make-icon.swift   # Regenerate Resources/AppIcon.icns (committed; no build dependency)
 Scripts/changelog.sh            # Generate/check CHANGELOG entries from merged PRs and type/* labels
 Scripts/release.sh              # Prepare and publish a release (see docs/release.md)
 Scripts/release-notes.sh        # Prepend the preview preamble to a GitHub release

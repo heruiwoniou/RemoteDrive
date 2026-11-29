@@ -140,6 +140,7 @@ App and packaging:
 Scripts/build-app.sh             # debug app bundle in build/RemoteDrive.app
 Scripts/build-app.sh release     # universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # universal DMG + SHA-256 in build/
+swift Scripts/make-icon.swift    # regenerate Resources/AppIcon.icns
 Scripts/install-vm-app.sh        # install to the test VM (macvm.host)
 Scripts/vm-quit-test.sh 3        # quit-cleanup regression inside the VM
 Scripts/vm-upgrade-test.sh --new-app <bundle>   # upgrade-preservation test in the VM
