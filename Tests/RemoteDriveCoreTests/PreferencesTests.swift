@@ -16,6 +16,7 @@ struct PreferencesTests {
 
         let prefs = AppPreferences.load(from: defaults)
         #expect(prefs.openMainWindowOnLaunch)
+        #expect(prefs.automaticallyCheckForUpdates)
         #expect(prefs.defaultRemotePath == "~/")
         #expect(!prefs.defaultReadOnly)
         #expect(!prefs.defaultAutoConnect)
@@ -29,6 +30,7 @@ struct PreferencesTests {
 
         var prefs = AppPreferences.default
         prefs.openMainWindowOnLaunch = false
+        prefs.automaticallyCheckForUpdates = false
         prefs.defaultRemotePath = "/srv/data"
         prefs.defaultReadOnly = true
         prefs.defaultAutoConnect = true

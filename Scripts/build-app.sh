@@ -33,6 +33,13 @@ if [ -z "$VERSION" ]; then
 fi
 BUILD_NUMBER=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)
 
+# Release tags carry the prerelease suffix (v0.3.0-alpha.3) while
+# CFBundleShortVersionString stays 0.3.0 for every prerelease. The update
+# checker compares against the exact tag, so embed it when this commit is
+# tagged; local builds fall back to the marketing version.
+RELEASE_VERSION=$(git -C "$ROOT" describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' || true)
+RELEASE_VERSION=${RELEASE_VERSION:-$VERSION}
+
 BIN="$BIN_DIR/RemoteDrive"
 ASKPASS="$BIN_DIR/remotedrive-askpass"
 UNMOUNT="$BIN_DIR/remotedrive-unmount"
@@ -77,6 +84,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
+    <key>RemoteDriveVersion</key>
+    <string>${RELEASE_VERSION}</string>
     <key>CFBundleVersion</key>
     <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>

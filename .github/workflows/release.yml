@@ -31,6 +31,9 @@ jobs:
         run: |
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' \
             build/RemoteDrive.app/Contents/Info.plist)" = "$(git rev-list --count HEAD)"
+          # The update checker compares the exact tag, not the marketing version.
+          test "$(/usr/libexec/PlistBuddy -c 'Print RemoteDriveVersion' \
+            build/RemoteDrive.app/Contents/Info.plist)" = "${GITHUB_REF_NAME#v}"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

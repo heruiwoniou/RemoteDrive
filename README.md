@@ -39,6 +39,8 @@ sub-mounts use `nobrowse`, so they never show up as separate volumes.
   logs) on the pasteboard and under `~/Library/Logs/RemoteDrive/`.
 - English and Simplified Chinese UI.
 - Launch at login (`SMAppService`).
+- Update check: a daily GitHub Releases lookup (can be turned off) and a
+  **Check for Updates** menu item that opens the release page.
 - Universal build for Apple silicon and Intel.
 
 ## Requirements
@@ -96,7 +98,9 @@ and the `com.remotedrive.app` preferences.
   `~/Library/Application Support/RemoteDrive/secrets/` instead, because their
   signature changes on every build and the Keychain would keep prompting.
 - RemoteDrive does not collect telemetry and does not send data anywhere; it
-  runs `ssh` and `sshfs` against the hosts you configure.
+  runs `ssh` and `sshfs` against the hosts you configure. Update checks only
+  ask the GitHub Releases API for version tags (no identifiers, no usage
+  data); see [PRIVACY.md](PRIVACY.md).
 - Diagnostics redact credential-looking values, but review a report before
   sharing it: it contains host names, paths, and recent `ssh -v` output.
 - No administrator password is requested at runtime. Do not grant the app
@@ -121,7 +125,7 @@ Requirements: CommandLineTools or Xcode with Swift 6, plus FUSE-T/sshfs for
 mount testing.
 
 ```bash
-swift build && swift test        # 88 swift-testing unit tests
+swift build && swift test        # 103 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
@@ -163,6 +167,9 @@ launch → quit → relaunch round, including a read-only connection; see
   UI-level strings are localized.
 - Ejecting an individual sub-mount is not intercepted; disconnect the
   connection in the app instead.
+- Updates are not installed in place: **Check for Updates** opens the GitHub
+  release page. Silent installation needs a stable signing identity (Sparkle 2),
+  which the ad-hoc preview builds do not have.
 - Commercial distribution of FUSE-T requires a commercial license from its
   authors.
 

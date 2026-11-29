@@ -9,7 +9,7 @@ The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / 
 
 ```bash
 swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
-swift test                      # swift-testing unit tests (currently 88)
+swift test                      # swift-testing unit tests (currently 103)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
@@ -68,6 +68,10 @@ changes with real input.
 9. Before a release, run `Scripts/vm-upgrade-test.sh --new-app <bundle>` with the previous build already installed:
    connections, `secrets/` files and autoConnect mounts must survive the swap. After uninstalling, confirm the
    app, login item, mounts and runtime state are gone; `--purge` must also remove `~/Library/Application Support/RemoteDrive`.
+10. When you touch update checking: `swift test` covers tag ordering and feed parsing; on the VM, use
+   「检查更新…」 (Check for Updates…) and confirm it reports the newest GitHub release or "已是最新版本"
+   (up to date), then turn off 「自动检查更新」 (automatically check for updates) and confirm no request is
+   made on the next launch. The check must never download or install by itself.
 
 ## 3. Invariants (Do Not Break When Changing Things)
 
@@ -199,6 +203,21 @@ changes with real input.
   Do not wrap `Text` around a ternary of literals without `LocalizedStringKey(...)`.
 - Format keys use `%@`/`%lld` and must match the arguments passed to `localized`; update the en table whenever
   a key changes, otherwise the lookup falls back to the Chinese key.
+
+**Update checks** (phase-2 §5.21)
+
+- Compare `RemoteDriveVersion` (the exact `v*` tag, or `VERSION` for untagged builds), never
+  `CFBundleShortVersionString`: every 0.3.0 prerelease shares `0.3.0`, so the marketing version makes an
+  installed alpha look newer than its own release.
+- The check is read-only. It fetches the GitHub Releases list, keeps non-draft entries (prereleases
+  included), and opens the release page in the browser. Never download, strip quarantine, replace the
+  bundle, or relaunch from the app: the preview builds are ad-hoc signed, so an in-place updater has no
+  stable signing identity to validate against.
+- Automatic checks run at most once a day, use an ephemeral `URLSession` with a version-only
+  `User-Agent`, and keep only `update.lastCheck` / `update.notifiedTag` in `UserDefaults`. A tag is
+  auto-announced once; network errors are silent unless the user asked for the check.
+- A malformed or empty feed is an error, not "up to date". `/releases/latest` cannot be used because
+  GitHub excludes prereleases.
 
 **Launch order**
 

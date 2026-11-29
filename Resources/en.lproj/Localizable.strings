@@ -143,3 +143,21 @@
 
 /* Finder eject dissenter */
 "RemoteDrive 还有 %lld 个连接，正在自动断开；请几秒后再次弹出。" = "RemoteDrive still has %lld connections and is disconnecting them automatically; try ejecting again in a few seconds.";
+
+/* Update check */
+"检查更新…" = "Check for Updates…";
+"正在检查更新…" = "Checking for Updates…";
+"自动检查更新" = "Automatically check for updates";
+"每天最多检查一次 GitHub Releases；只获取版本号，不发送设备标识。" = "Checks GitHub Releases at most once a day and only reads version information; no device identifiers are sent.";
+"发现新版本 %@" = "Version %@ is available";
+"当前版本 %@。新版本已发布，可在浏览器中下载。" = "You are running %@. The new version can be downloaded in your browser.";
+"前往下载" = "Download";
+"稍后" = "Later";
+"已是最新版本" = "You're up to date";
+"当前版本 %@ 是最新的。" = "Version %@ is the latest.";
+"检查更新失败" = "Update check failed";
+"暂时无法检查更新：%@" = "Could not check for updates: %@";
+"无法识别的当前版本：%@" = "Unrecognized current version: %@";
+"网络请求失败：%@" = "Network request failed: %@";
+"GitHub 返回 HTTP %lld" = "GitHub returned HTTP %lld";
+"更新信息格式无法识别" = "The update information could not be read";

@@ -20,6 +20,9 @@ telemetry, and it does not send data to the project maintainers.
   diagnostics reports). Rotated; diagnostics are `0600`.
 - **Preferences**: `UserDefaults` for `com.remotedrive.app` (launch behavior,
   default connection options).
+- **Update check state**: `update.lastCheck` (the time of the last successful
+  check) and `update.notifiedTag` (the last version announced) in
+  `UserDefaults`. Neither contains host or connection data.
 
 Nothing above leaves the Mac unless you copy it yourself (for example by
 sharing a diagnostics report or a log).
@@ -29,10 +32,18 @@ sharing a diagnostics report or a log).
 RemoteDrive connects only to:
 
 - the SSH hosts you configure, using the system `ssh` and FUSE-T's `sshfs`;
-- `~/.ssh/config` aliases you choose.
+- `~/.ssh/config` aliases you choose;
+- the GitHub Releases API (`api.github.com`) when it checks for updates.
 
-There is no update check and no other outbound traffic in this version. If a
-manual update check is added later, it will be documented here before release.
+Automatic update checks run at most once a day when enabled (the default), and
+also whenever you choose **Check for Updates**. The request carries a
+`User-Agent` with the app version and your IP address, which GitHub sees for any
+HTTPS request. It contains no account, device identifier, connection data or
+usage data. The answer only lists release tags and page links; RemoteDrive opens
+the release page in your browser, and it never downloads or installs an update
+by itself. Turn automatic checks off in Settings → General.
+
+No other outbound traffic exists in this version.
 
 ## Diagnostics
 
@@ -46,6 +57,8 @@ a report before sharing it publicly.
 - Delete a connection in the app to remove its settings; delete the Keychain
   item (or the `secrets/` file for ad-hoc builds) to remove its password.
 - Quit the app to stop all mounts; the sparsebundle stays on disk.
+- Turn off **Automatically check for updates** in Settings → General to stop
+  the daily GitHub request.
 - The uninstaller (`Uninstall RemoteDrive.command` in the DMG,
   `Scripts/uninstall.sh` in a checkout) removes the app, login item, logs and
   runtime sockets; `--purge` also deletes connections, secrets, host keys and

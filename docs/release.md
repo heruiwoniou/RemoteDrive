@@ -43,6 +43,10 @@ Run on a macOS VM (see `docs/maintenance.md` for VM setup):
    `secrets/` files and autoConnect mounts must survive the swap.
 9. Uninstall: `Scripts/uninstall.sh --dry-run` lists the expected paths; a real
    run leaves no app, login item, mounts or runtime state.
+10. Update check: with the previous build installed, **Check for Updates**
+    offers the new tag (or reports up to date when the running tag is newest),
+    the automatic check writes `update.lastCheck`, and an already-announced tag
+    is not announced twice. The alert must only open the release page.
 
 ## 3. Build the DMG
 
@@ -54,6 +58,12 @@ Outputs `build/RemoteDrive-<version>-universal.dmg` and a `.sha256` file. The
 DMG contains the app, an `/Applications` shortcut and `Uninstall
 RemoteDrive.command`. The build is ad-hoc signed; §6 covers Developer ID signing
 and notarization, which are required before calling a build stable.
+
+The app's update checker reads the newest tag from the GitHub Releases API, so
+the release must be built from the tagged commit: `Scripts/build-app.sh` then
+embeds that tag in `RemoteDriveVersion`. The release workflow asserts that value
+and `CFBundleVersion` before publishing. Prereleases are included on purpose
+(`/releases/latest` would return nothing).
 
 ## 4. Tag and publish
 
@@ -83,6 +93,8 @@ manual FUSE-T install, and the supported systems (macOS 13+, arm64/x86_64).
 ## 5. After publishing
 
 - Install the DMG on a clean VM or user account and repeat the launch check.
+- Confirm the published release is visible to the update checker (prereleases
+  are included), and that its tag matches `RemoteDriveVersion` inside the app.
 - Update the Homebrew cask or download links if they exist.
 - Watch issues for regressions in the first week.
 
@@ -108,5 +120,7 @@ Before a 1.0 build:
   `release.yml` to sign and notarize; until then the workflow publishes ad-hoc
   signed builds.
 - Consider Sparkle 2 for updates and a PKG that installs FUSE-T (subject to its
-  commercial license).
+  commercial license). Sparkle can only replace an app whose signing identity is
+  stable across versions; switch the current "opens the release page" update
+  check to Sparkle once Developer ID signing is in place.
 - Re-test on Intel hardware; CI only proves that the slice builds.

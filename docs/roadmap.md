@@ -196,7 +196,8 @@ Scripts/
 **In progress** (0.3.0-alpha developer preview): universal arm64/x86_64 build, `VERSION`-driven
 versioning, `Scripts/build-dmg.sh` (now including the uninstaller), a tag-triggered GitHub release
 workflow, MIT license, third-party notices, bilingual user-facing docs, a privacy policy, a
-Developer ID signing/notarization script and a VM upgrade-preservation test (see `docs/release.md`).
+Developer ID signing/notarization script, a VM upgrade-preservation test and an in-app update check
+(see `docs/release.md`).
 
 **Tasks**:
 
@@ -210,7 +211,9 @@ Developer ID signing/notarization script and a VM upgrade-preservation test (see
 - FUSE-T license compliance:
   - [ ] Purchase/confirm a commercial license;
   - [ ] Or switch to macFUSE / FSKit.
-- [ ] Auto-update (Sparkle 2) or a manual update check.
+- [x] Update check: "检查更新…" ("Check for Updates…") in the menu and Settings, with an optional
+      daily GitHub Releases request; the alert opens the release page. In-place installation
+      (Sparkle 2) waits for Developer ID signing.
 - [x] Uninstaller: `Scripts/uninstall.sh` quits the app, unmounts and detaches, removes the Login
       Item, logs and runtime state; `--purge` also deletes the connections, secrets, Keychain items
       and sparsebundle.

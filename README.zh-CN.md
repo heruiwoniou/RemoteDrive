@@ -37,6 +37,8 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
   `~/Library/Logs/RemoteDrive/`。
 - 英文 / 简体中文界面。
 - 登录时启动（`SMAppService`）。
+- 检查更新：每天查询一次 GitHub Releases（可关闭），菜单里有“检查更新…”，
+  发现新版本时打开下载页。
 - 通用二进制，同时支持 Apple 芯片和 Intel。
 
 ## 系统要求
@@ -86,7 +88,8 @@ Scripts/uninstall.sh --purge     # 同时删除连接、密钥、主机密钥和
   改用 `~/Library/Application Support/RemoteDrive/secrets/` 下权限为 `0600`
   的文件，避免钥匙串反复弹窗。
 - RemoteDrive 不收集遥测，不向任何地方上传数据；它只对你配置的主机运行 `ssh`
-  和 `sshfs`。
+  和 `sshfs`。检查更新只向 GitHub Releases API 获取版本标签（不含设备标识，
+  也不含使用数据），详见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md)。
 - 诊断报告会脱敏疑似凭据的值，但其中仍包含主机名、路径和近期 `ssh -v` 输出，
   分享前请自行检查。
 - 运行时不索取管理员密码；除非你主动选择，否则不要授予额外权限。
@@ -107,7 +110,7 @@ Scripts/uninstall.sh --purge     # 同时删除连接、密钥、主机密钥和
 需要 CommandLineTools 或带 Swift 6 的 Xcode；挂载测试还需要 FUSE-T/sshfs。
 
 ```bash
-swift build && swift test        # 88 个 swift-testing 单元测试
+swift build && swift test        # 103 个 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
@@ -144,6 +147,8 @@ Scripts/uninstall.sh             # 从本机卸载（--purge 彻底删除）
   最长约一分钟才能恢复。
 - 挂载层错误描述目前仍是中文（即使界面为英文）；UI 层字符串已本地化。
 - 单独推出某个子挂载不会被拦截；请在 App 中断开该连接。
+- 不会就地安装更新：“检查更新…”会打开 GitHub 发布页。静默安装需要稳定的签名身份
+  （Sparkle 2），ad-hoc 预览构建没有这样的身份。
 - 商业分发 FUSE-T 需要向其作者购买商业许可。
 
 ## 贡献
