@@ -72,9 +72,11 @@ Scripts/build-dmg.sh
 ```
 
 Outputs `build/RemoteDrive-<version>-universal.dmg` and a `.sha256` file. The
-DMG contains the app, an `/Applications` shortcut and `Uninstall
-RemoteDrive.command`. The build is ad-hoc signed; §6 covers Developer ID signing
-and notarization, which are required before calling a build stable.
+DMG contains the app, an `/Applications` shortcut, `Uninstall
+RemoteDrive.command` and `First Launch.txt` (bilingual: drag to Applications,
+allow the ad-hoc build under Privacy & Security, install FUSE-T). The build is
+ad-hoc signed; §6 covers Developer ID signing and notarization, which are
+required before calling a build stable.
 
 The app's update checker reads the newest tag from the GitHub Releases API, so
 the release must be built from the tagged commit: `Scripts/build-app.sh` then
@@ -157,6 +159,14 @@ it is idempotent, and `--check` verifies the body without changing it.
 - Watch issues for regressions in the first week.
 
 ## 6. Stable releases (Phase 4)
+
+**Currently blocked**: there is no Developer ID Application certificate, which
+requires an Apple Developer Program membership. Until one is available every
+build stays ad-hoc signed, macOS asks the user to allow each download, and the
+0.x line remains a developer preview. Notarization and Sparkle in-place updates
+need the certificate; the scripts below are ready for when it exists. Once it
+does, also drop the ad-hoc sentence from the update alert and remove
+`First Launch.txt` from the DMG.
 
 Before a 1.0 build:
 

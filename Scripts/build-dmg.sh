@@ -31,6 +31,28 @@ cp -R "$ROOT/build/RemoteDrive.app" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 # Ship the uninstaller next to the app so DMG users do not need a source tree.
 cp "$ROOT/Scripts/uninstall.sh" "$STAGE/Uninstall RemoteDrive.command"
+# First-launch instructions live in the DMG: the ad-hoc signature means macOS
+# blocks the app until the user allows it, and that is not obvious from the
+# mounted volume.
+cat > "$STAGE/First Launch.txt" <<'TXT'
+RemoteDrive — First Launch
+==========================
+
+1. Drag RemoteDrive.app into Applications.
+2. The preview build is ad-hoc signed and not notarized, so macOS blocks the
+   first launch. Open System Settings → Privacy & Security, scroll down, click
+   "Open Anyway", then confirm. Terminal alternative:
+       xattr -dr com.apple.quarantine /Applications/RemoteDrive.app
+3. Install FUSE-T and sshfs from https://www.fuse-t.org/ before connecting.
+
+中文
+----
+1. 把 RemoteDrive.app 拖入“应用程序”。
+2. 预览版为 ad-hoc 签名、未公证，首次启动会被 macOS 拦截。打开“系统设置 →
+   隐私与安全性”，在下方点“仍要打开”并确认。终端方式：
+       xattr -dr com.apple.quarantine /Applications/RemoteDrive.app
+3. 连接前先安装 FUSE-T 和 sshfs：https://www.fuse-t.org/
+TXT
 
 rm -f "$DMG" "$DMG.sha256"
 hdiutil create \

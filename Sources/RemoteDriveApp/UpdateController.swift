@@ -151,6 +151,8 @@ final class UpdateController: ObservableObject {
         alert.informativeText = localized(
             "当前版本 %@。新版本已发布，可在浏览器中下载。",
             current.raw
+        ) + "\n\n" + localized(
+            "预览版为 ad-hoc 签名；下载后首次启动需在“系统设置 → 隐私与安全性”中允许运行。"
         )
         alert.addButton(withTitle: localized("前往下载"))
         alert.addButton(withTitle: localized("稍后"))

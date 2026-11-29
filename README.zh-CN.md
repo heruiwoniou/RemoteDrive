@@ -56,7 +56,8 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 1. 从 [Releases](https://github.com/heruiwoniou/RemoteDrive/releases) 下载
    `RemoteDrive-<版本>-universal.dmg`。
 2. 从 <https://www.fuse-t.org/> 安装 FUSE-T（安装器同时提供 `sshfs`）。
-3. 打开 DMG，把 **RemoteDrive** 拖入 `/Applications`。
+3. 打开 DMG，把 **RemoteDrive** 拖入 `/Applications`。DMG 内还有中英双语的
+   `First Launch.txt`，列出同样的步骤。
 4. 预览版是 ad-hoc 签名，macOS Gatekeeper 会拦截首次启动。可以右键点击
    App 选择**打开**，或一次性移除隔离属性：
 

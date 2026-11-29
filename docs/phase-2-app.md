@@ -765,7 +765,9 @@ usable entry remains, the check reports an error rather than "up to date".
 `User-Agent` containing only the app version, and no other headers with identity. A successful check
 stores a timestamp and the last announced tag in `UserDefaults`; automatic checks run at most once a
 day, and a version is announced automatically only once. Network and HTTP errors are reported only for
-manual checks and are otherwise silent.
+manual checks and are otherwise silent. The update alert also says that preview builds are ad-hoc
+signed and must be allowed again under Privacy & Security after downloading (remove that sentence when
+Developer ID signing lands).
 
 **Why no in-place install**: Sparkle 2 validates that an update has a valid code signature and that its
 designated requirement matches the installed app. Ad-hoc signatures have no Team ID and their
