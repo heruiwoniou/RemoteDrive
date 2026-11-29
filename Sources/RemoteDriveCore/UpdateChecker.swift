@@ -69,13 +69,22 @@ public struct UpdateChecker {
     )!
 
     private let endpoint: URL
+    private let retryDelay: Duration
     private let fetch: Fetcher
+
+    /// A one-off transport failure (for example a TLS handshake error while the
+    /// machine is busy or the network path is reconfiguring) is worth retrying;
+    /// the GitHub request is idempotent. HTTP errors such as a rate limit are
+    /// not retried.
+    public static let maxAttempts = 3
 
     public init(
         endpoint: URL = UpdateChecker.endpoint,
+        retryDelay: Duration = .milliseconds(400),
         fetch: @escaping Fetcher = UpdateChecker.urlSessionFetch
     ) {
         self.endpoint = endpoint
+        self.retryDelay = retryDelay
         self.fetch = fetch
     }
 
@@ -89,11 +98,40 @@ public struct UpdateChecker {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
-        let (data, response) = try await fetch(request)
+        let (data, response) = try await fetchWithRetry(request)
         guard response.statusCode == 200 else {
             throw UpdateCheckError.httpStatus(response.statusCode)
         }
         return try Self.result(from: data, current: current)
+    }
+
+    private func fetchWithRetry(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                return try await fetch(request)
+            } catch let error as URLError where Self.isTransient(error) {
+                guard attempt < Self.maxAttempts else {
+                    throw UpdateCheckError.requestFailed(error.localizedDescription)
+                }
+                try? await Task.sleep(for: retryDelay * attempt)
+            } catch {
+                throw UpdateCheckError.requestFailed(
+                    (error as? URLError)?.localizedDescription ?? error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private static func isTransient(_ error: URLError) -> Bool {
+        switch error.code {
+        case .secureConnectionFailed, .networkConnectionLost, .timedOut,
+             .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Picks the newest published release, prereleases included: every release
