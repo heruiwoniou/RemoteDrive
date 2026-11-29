@@ -35,6 +35,11 @@ Run on a macOS VM (see `docs/maintenance.md` for VM setup):
 6. Copy Diagnostics produces a `0600` report with no passwords.
 7. Both English and Simplified Chinese UI render; the Finder eject dissenter is
    localized.
+8. Upgrade: with the previous build installed and configured, stage the new
+   bundle and run `Scripts/vm-upgrade-test.sh --new-app <bundle>`. Connections,
+   `secrets/` files and autoConnect mounts must survive the swap.
+9. Uninstall: `Scripts/uninstall.sh --dry-run` lists the expected paths; a real
+   run leaves no app, login item, mounts or runtime state.
 
 ## 3. Build the DMG
 
@@ -43,9 +48,9 @@ Scripts/build-dmg.sh
 ```
 
 Outputs `build/RemoteDrive-<version>-universal.dmg` and a `.sha256` file. The
-DMG contains the app and an `/Applications` shortcut. The build is ad-hoc
-signed; `docs/release.md` §6 covers Developer ID signing and notarization,
-which are required before calling a build stable.
+DMG contains the app, an `/Applications` shortcut and `Uninstall
+RemoteDrive.command`. The build is ad-hoc signed; §6 covers Developer ID signing
+and notarization, which are required before calling a build stable.
 
 ## 4. Tag and publish
 
@@ -82,11 +87,23 @@ manual FUSE-T install, and the supported systems (macOS 13+, arm64/x86_64).
 
 Before a 1.0 build:
 
-- Sign the app and every helper (`remotedrive-askpass`, `remotedrive-unmount`)
-  with a Developer ID Application certificate and Hardened Runtime.
-- Notarize with `notarytool` and staple the ticket.
-- Add the signing certificate and Apple ID credentials as repository secrets
-  and extend `release.yml` to sign and notarize.
+- Install a Developer ID Application certificate, then sign and notarize in one
+  step:
+
+  ```bash
+  xcrun notarytool store-credentials remotedrive \
+      --apple-id you@example.com --team-id TEAMID --password app-specific-password
+  Scripts/sign-and-notarize.sh --profile remotedrive
+  ```
+
+  The script signs `remotedrive-askpass` and `remotedrive-unmount` first, then
+  the app with Hardened Runtime and a secure timestamp, notarizes and staples
+  the app, builds the DMG around it, notarizes and staples the DMG, verifies
+  both with `spctl`, and rewrites the SHA-256 file (stapling changes the DMG).
+  Use `--skip-notarize` (or `CODESIGN_IDENTITY`) to stop after signing.
+- Add the certificate and Apple ID credentials as repository secrets and extend
+  `release.yml` to sign and notarize; until then the workflow publishes ad-hoc
+  signed builds.
 - Consider Sparkle 2 for updates and a PKG that installs FUSE-T (subject to its
   commercial license).
 - Re-test on Intel hardware; CI only proves that the slice builds.

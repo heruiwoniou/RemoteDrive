@@ -6,6 +6,7 @@ User-facing documents are available in English and Simplified Chinese:
 - [CONTRIBUTING](../CONTRIBUTING.md) / [中文](../CONTRIBUTING.zh-CN.md)
 - [Code of Conduct](../CODE_OF_CONDUCT.md) / [中文](../CODE_OF_CONDUCT.zh-CN.md)
 - [Security policy](../SECURITY.md)
+- [Privacy policy](../PRIVACY.md) / [中文](../PRIVACY.zh-CN.md)
 - [Third-party notices](../THIRD_PARTY_NOTICES.md)
 
 Engineering documents below are **English only** to avoid translation drift.

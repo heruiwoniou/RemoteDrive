@@ -12,6 +12,9 @@ swift build                     # All targets (Core, CLI, App, askpass, unmount 
 swift test                      # swift-testing unit tests (currently 88)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
+Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
+Scripts/sign-and-notarize.sh    # Developer ID signing + notarization (needs a certificate)
+Scripts/uninstall.sh            # Uninstall from this Mac (--purge also deletes data)
 Scripts/install-vm-app.sh       # Build and install to the test VM, ~ /Applications/RemoteDrive.app
 Scripts/deploy-vm.sh            # Build and install the CLI + both helpers to the VM's ~/bin
 
@@ -27,6 +30,7 @@ VM (`macvm.host`, macOS 26 + FUSE-T 1.2.9 + sshfs 1.0.2):
 ssh macvm.host 'open ~/Applications/RemoteDrive.app'                 # Launch the app
 ssh macvm.host 'pkill -TERM -f "RemoteDrive.app/Contents/MacOS/RemoteDrive"'  # Normal quit cleanup
 scp -q Scripts/vm-quit-test.sh macvm.host:bin/ && ssh macvm.host '~/bin/vm-quit-test.sh 3'
+scp -q Scripts/vm-upgrade-test.sh macvm.host:bin/ && ssh macvm.host '~/bin/vm-upgrade-test.sh --new-app ~/RemoteDrive.new.app'
 ssh macvm.host '~/bin/remotedrive-unmount --all --detach'            # Repair when the app is not running
 ```
 
@@ -61,6 +65,9 @@ changes with real input.
    are cleared should succeed (`diskutil eject` ejects the whole disk). Then use the menu 「全部连接」 (Connect All)
    to confirm it can re-attach and mount, and finally run `Scripts/vm-quit-test.sh 3` (the helper's detach must not
    be blocked by its own approval).
+9. Before a release, run `Scripts/vm-upgrade-test.sh --new-app <bundle>` with the previous build already installed:
+   connections, `secrets/` files and autoConnect mounts must survive the swap. After uninstalling, confirm the
+   app, login item, mounts and runtime state are gone; `--purge` must also remove `~/Library/Application Support/RemoteDrive`.
 
 ## 3. Invariants (Do Not Break When Changing Things)
 

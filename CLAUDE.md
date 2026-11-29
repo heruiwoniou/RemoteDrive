@@ -10,8 +10,11 @@ swift build && swift test        # Unit tests must all pass (currently 88)
 Scripts/build-app.sh             # Debug app bundle (host architecture)
 Scripts/build-app.sh release     # Universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # Universal DMG + SHA-256 in build/
+Scripts/sign-and-notarize.sh     # Developer ID signing + notarization (needs a certificate)
+Scripts/uninstall.sh             # Uninstall from this Mac (--purge deletes data too)
 Scripts/install-vm-app.sh        # Install to the test VM (macvm.host)
 Scripts/deploy-vm.sh             # Install the CLI + helpers to the VM's ~/bin
+Scripts/vm-upgrade-test.sh       # Upgrade-preservation check inside the VM
 ```
 
 `VERSION` is the single source for `CFBundleShortVersionString`; `CFBundleVersion` is the git commit

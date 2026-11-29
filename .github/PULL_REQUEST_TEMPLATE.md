@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] `swift build && swift test` passes (86 tests).
+- [ ] `swift build && swift test` passes.
 - [ ] Behavior changes come with tests.
 - [ ] Mount/quit-cleanup changes passed one launch → quit → relaunch round on a
       macOS VM: no leftover sub-mounts, no stray `sshfs`/FUSE-T helper, autoConnect
