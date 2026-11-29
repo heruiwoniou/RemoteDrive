@@ -45,12 +45,17 @@ public final class SparsebundleManager {
     /// `hdiutil info`, which does not touch the mount.
     public func isAttached() -> Bool {
         guard MountTable.isMounted(volumeURL.path) else { return false }
-        return imageMountPoint() == MountTable.standardizedPath(volumeURL.path)
+        return attachedImage()?.mountPoint == MountTable.standardizedPath(volumeURL.path)
     }
 
-    /// Mount point of `imageURL` as reported by `hdiutil info`, if attached.
-    /// `nil` when the image is not attached or `hdiutil` could not be read.
-    private func imageMountPoint() -> String? {
+    /// What `hdiutil info` reports for this image: the mount point (absent when
+    /// the image is attached but not mounted) and its device nodes.
+    struct ImageAttachment: Equatable {
+        var mountPoint: String?
+        var devices: [String]
+    }
+
+    private func attachedImage() -> ImageAttachment? {
         guard
             let result = try? ProcessRunner.run(
                 executable: RemoteDrivePaths.hdiutil,
@@ -60,13 +65,13 @@ public final class SparsebundleManager {
             result.succeeded,
             let data = result.stdout.data(using: .utf8)
         else { return nil }
-        return Self.imageMountPoint(imagePath: imageURL.path, plistData: data)
+        return Self.imageAttachment(imagePath: imageURL.path, plistData: data)
     }
 
-    /// Parses `hdiutil info -plist` output and returns the mount point of the
-    /// image at `imagePath`. Kept static and pure so it can be unit-tested
-    /// without `hdiutil` or a real mount.
-    static func imageMountPoint(imagePath: String, plistData: Data) -> String? {
+    /// Parses `hdiutil info -plist` output for the image at `imagePath`. Kept
+    /// static and pure so it can be unit-tested without `hdiutil` or a real
+    /// mount.
+    static func imageAttachment(imagePath: String, plistData: Data) -> ImageAttachment? {
         guard
             let plist = try? PropertyListSerialization.propertyList(
                 from: plistData, options: [], format: nil
@@ -80,13 +85,42 @@ public final class SparsebundleManager {
                 MountTable.standardizedPath(path) == target,
                 let entities = image["system-entities"] as? [[String: Any]]
             else { continue }
+            var mountPoint: String?
+            var devices: [String] = []
             for entity in entities {
-                if let mountPoint = entity["mount-point"] as? String, !mountPoint.isEmpty {
-                    return MountTable.standardizedPath(mountPoint)
+                if let mount = entity["mount-point"] as? String, !mount.isEmpty {
+                    mountPoint = MountTable.standardizedPath(mount)
+                }
+                if let device = entity["dev-entry"] as? String {
+                    devices.append(device)
                 }
             }
+            return ImageAttachment(mountPoint: mountPoint, devices: devices)
         }
         return nil
+    }
+
+    static func imageMountPoint(imagePath: String, plistData: Data) -> String? {
+        imageAttachment(imagePath: imagePath, plistData: plistData)?.mountPoint
+    }
+
+    /// Detaches an image that is attached without a mounted volume, e.g. after
+    /// a crash between `hdiutil attach` and the volume mount. A second attach
+    /// otherwise fails with "Resource busy" forever.
+    private func detachStaleAttachment(_ attachment: ImageAttachment) {
+        for device in attachment.devices where Self.isWholeDiskDevice(device) {
+            _ = try? ProcessRunner.run(
+                executable: RemoteDrivePaths.hdiutil,
+                arguments: ["detach", device, "-force"],
+                timeout: 30
+            )
+        }
+    }
+
+    /// Whole-disk nodes (`/dev/disk5`), not partitions (`/dev/disk5s1`);
+    /// detaching the disk also detaches its partitions and APFS containers.
+    static func isWholeDiskDevice(_ device: String) -> Bool {
+        device.range(of: "^/dev/disk[0-9]+$", options: .regularExpression) != nil
     }
 
     public func createIfNeeded() throws {
@@ -123,6 +157,18 @@ public final class SparsebundleManager {
             return
         }
         try createIfNeeded()
+
+        if let attachment = attachedImage() {
+            if let mountPoint = attachment.mountPoint {
+                // Mounted, but not where we expect: another disk owns the name.
+                if mountPoint != MountTable.standardizedPath(volumeURL.path) {
+                    throw SparsebundleError.volumeNameConflict(mountPoint)
+                }
+                return
+            }
+            // Attached without a mounted volume; clear it before re-attaching.
+            detachStaleAttachment(attachment)
+        }
 
         let result = try ProcessRunner.run(
             executable: RemoteDrivePaths.hdiutil,
@@ -179,7 +225,14 @@ public final class SparsebundleManager {
     public func detach(force: Bool = false) throws {
         Self.volumeLock.lock()
         defer { Self.volumeLock.unlock() }
-        guard isAttached() else { return }
+        guard isAttached() else {
+            // A half-attached image (no mount point) still holds the disks;
+            // clear it so the next launch can attach normally.
+            if let attachment = attachedImage(), attachment.mountPoint == nil {
+                detachStaleAttachment(attachment)
+            }
+            return
+        }
         var arguments = ["detach", volumeURL.path]
         if force {
             arguments.insert("-force", at: 1)

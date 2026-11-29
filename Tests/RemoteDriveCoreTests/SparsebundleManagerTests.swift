@@ -10,11 +10,11 @@ struct SparsebundleManagerTests {
     }
 
     private func image(path: String, mountPoint: String?) -> [String: Any] {
-        var entities: [[String: Any]] = [["dev-entry": "/dev/disk9s1"]]
+        var entity: [String: Any] = ["dev-entry": "/dev/disk9s1"]
         if let mountPoint {
-            entities.append(["dev-entry": "/dev/disk9s1", "mount-point": mountPoint])
+            entity["mount-point"] = mountPoint
         }
-        return ["image-path": path, "system-entities": entities]
+        return ["image-path": path, "system-entities": [entity]]
     }
 
     @Test("The image's own mount point is reported")
@@ -55,6 +55,26 @@ struct SparsebundleManagerTests {
                 plistData: data
             ) == "/Volumes/RemoteDrive 1"
         )
+    }
+
+    @Test("An attached image without a mount point is reported as stale")
+    func staleAttachment() {
+        let data = plistData([image(path: "/Users/me/RemoteDrive.sparsebundle", mountPoint: nil)])
+        let attachment = SparsebundleManager.imageAttachment(
+            imagePath: "/Users/me/RemoteDrive.sparsebundle",
+            plistData: data
+        )
+        #expect(attachment?.mountPoint == nil)
+        #expect(attachment?.devices == ["/dev/disk9s1"])
+    }
+
+    @Test("Only whole-disk nodes are detached")
+    func wholeDiskDevices() {
+        #expect(SparsebundleManager.isWholeDiskDevice("/dev/disk5"))
+        #expect(SparsebundleManager.isWholeDiskDevice("/dev/disk12"))
+        #expect(!SparsebundleManager.isWholeDiskDevice("/dev/disk5s1"))
+        #expect(!SparsebundleManager.isWholeDiskDevice("/dev/disk5s1s1"))
+        #expect(!SparsebundleManager.isWholeDiskDevice("disk5"))
     }
 
     @Test("Unknown or unreadable images have no mount point")

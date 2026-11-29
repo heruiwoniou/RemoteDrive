@@ -90,7 +90,7 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 需要 CommandLineTools 或带 Swift 6 的 Xcode；挂载测试还需要 FUSE-T/sshfs。
 
 ```bash
-swift build && swift test        # 86 个 swift-testing 单元测试
+swift build && swift test        # 88 个 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

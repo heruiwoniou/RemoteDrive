@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-alpha.2] - 2026-11-29
+
+### Fixed
+
+- Mount-point probes and mount-point cleanup now run `rmdir` on a dedicated
+  thread. Under load the global utility queue could start the worker after the
+  3-second timeout, so a healthy mount point was reported as blocked (or an
+  empty directory was left behind); this showed up as flaky tests on CI.
+- A sparsebundle left attached without a mounted volume (for example after a
+  crash or a quit during attach) made every later launch fail with
+  `hdiutil: attach failed - Resource busy`. The stale attachment is now
+  detected from `hdiutil info` and force-detached before attaching again.
+
 ## [0.3.0-alpha.1] - 2026-11-29
 
 First public developer preview. Earlier phase work (0.0–0.2) was internal and

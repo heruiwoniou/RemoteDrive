@@ -58,7 +58,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Clean up stale mounts/state after a crash and restart | Implemented (`StaleStateReconciler`, same code path as CLI `cleanup` and `remotedrive-unmount`); when a connection encounters a stale mount it automatically performs targeted cleanup and reconnects; if `umount` is refused it falls back to DiskArbitration (see §5.12) |
 | Quitting while a mount is in progress (e.g. the password sheet has not been filled in) | Implemented: cancels and cleans up, quits in about 100 ms |
 | Immediate restart after quit | Implemented: old connections are cleaned up, and the new instance's mounts are protected and retried automatically |
-| Unit tests (swift-testing) | Implemented, 86 tests (`swift test`) |
+| Unit tests (swift-testing) | Implemented, 88 tests (`swift test`) |
 | Login item (SMAppService) | Implemented: the "登录时启动" ("Launch at login") switch on the "通用" ("General") page of preferences, `register`/`unregister`, status copy, and `requiresApproval` guidance (see §5.9) |
 | Preferences window | Implemented: standalone "RemoteDrive 设置" ("RemoteDrive Settings") window (menu "设置…" ("Settings…") / ⌘, plus the gear button in the main window), with three tabs: "通用" (General, login item and open main window at launch), "新建连接" (New Connection, default remote path, read-only, auto-connect, reconnect on disconnect, keep-alive interval), and "高级" (Advanced, open logs/run state directories, restore defaults). Values are written to `UserDefaults` immediately (`pref.*`), and the new-connection editor pre-fills from them (see §5.13) |
 | Launch behavior | Implemented: when `pref.openMainWindowOnLaunch` is off, launch leaves only the menu-bar icon; launching the app again via `open`/Finder calls `applicationShouldHandleReopen` to open the main window |
@@ -86,7 +86,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Delete connection (context menu) | menu item "删除" ("Delete") takes effect; removed from both the list and `connections.json` |
 | Finder browsing | `/Volumes/RemoteDrive` opens in Finder; the subdirectory `loopback` is browsable (1 item) |
 | CLI regression | `Scripts/vm-phase1-test.sh` passes all 35 tests |
-| Unit tests | `swift test` passes all 86 tests (available after accepting the Xcode 27.2 license) |
+| Unit tests | `swift test` passes all 88 tests (available after accepting the Xcode 27.2 license) |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
@@ -693,6 +693,10 @@ with `mkdir(..., 0700)`; a blocked probe there is `mountPointBlocked`.
   `rmdir` would return `ENOENT` (`.ready`) and an early `mkdir` would fail on the missing parent.
 - A `.blocked` result does not always mean "mounted": it also covers `EBUSY`, `ENOTDIR`, permission
   errors, and a timed-out probe. The app treats it as a stale mount and retries with backoff.
+- The probe and `CleanupService.removeMountPointIfEmpty` must run `rmdir` on a **dedicated `Thread`**, not
+  on `DispatchQueue.global(qos: .utility)`. Under load (88 parallel tests on a CI runner) a global worker
+  can be scheduled after the 3 s timeout, so a healthy directory is reported as `.blocked` or left behind.
+  Tests pass `inspect(_:timeout: 30)`; production keeps the 3 s bound.
 - This bug also explains the previously flaky quit-test rounds: one connection was silently stuck at
   the first stage while the test counted submounts.
 
@@ -705,6 +709,28 @@ The missing piece was the UI: the row button was disabled while `.connecting`. I
 disconnects a busy connection too. The in-flight `mount` then throws `.cancelled`, but its completion
 handler ignores the error because the engine was already removed (`engines[id] === engine` fails), so
 the row stays at "未连接" ("Not connected") with no error alert.
+
+### 5.20 A sparsebundle attached without a mount point blocks every relaunch
+
+**Problem**: quitting while an attach/detach is in flight, or a crash during `hdiutil attach`, can leave
+the sparsebundle attached with its partitions visible (`/dev/disk5`, `disk5s1`) but no mount point and no
+`/Volumes/RemoteDrive`. The next launch then fails at `hdiutil attach` with `Resource busy` forever; the
+setup page shows "挂载 sparsebundle 失败: hdiutil: attach failed - Resource busy" and no connection can
+mount. This was reproduced on the VM by installing a new build while the old app was still tearing down.
+
+**Solution**: `SparsebundleManager` now parses the full `hdiutil info -plist` attachment (mount point plus
+`dev-entry` list), not just the mount point:
+
+- `isAttached()` is true only when this image is attached *and* mounted at `/Volumes/RemoteDrive` (the
+  ownership check from §5.16).
+- `attach()` and `detach(force:)` detect an attachment with no mount point and run
+  `hdiutil detach /dev/diskN -force` on the whole-disk node (`^/dev/disk[0-9]+$`; partitions and APFS
+  containers go with it), then attach normally.
+- An attachment mounted somewhere else (for example `RemoteDrive 1`) is reported as
+  `volumeNameConflict` instead of being re-attached.
+
+**Pitfall**: detach the whole disk, not a partition. `hdiutil detach /dev/disk5s1` can report success
+while the image stays attached; only detaching `/dev/disk5` releases it.
 
 ## 6. Known Gaps
 
