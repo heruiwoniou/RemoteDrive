@@ -62,7 +62,8 @@ it or ask for admin credentials.
    [Releases](https://github.com/heruiwoniou/RemoteDrive/releases).
 2. Install FUSE-T from <https://www.fuse-t.org/> (the installer also provides
    `sshfs`).
-3. Open the DMG and drag **RemoteDrive** to `/Applications`.
+3. Open the DMG and drag **RemoteDrive** to `/Applications`. The DMG also
+   contains a bilingual `First Launch.txt` with these steps.
 4. The preview build is ad-hoc signed, so Gatekeeper will block the first
    launch. Either right-click the app and choose **Open**, or clear the
    quarantine attribute once:

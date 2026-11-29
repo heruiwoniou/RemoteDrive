@@ -202,8 +202,9 @@ Developer ID signing/notarization script, a VM upgrade-preservation test and an 
 **Tasks**:
 
 - [ ] Developer ID certificate; sign the app/helper/bundled binaries individually; Hardened Runtime.
-      `Scripts/sign-and-notarize.sh` is ready and needs a certificate.
-- [ ] `notarytool` notarization + staple (wired into the same script; not yet run).
+      **Blocked**: there is no Developer ID Application certificate (it requires an Apple Developer
+      Program membership). `Scripts/sign-and-notarize.sh` is ready and needs a certificate.
+- [ ] `notarytool` notarization + staple (wired into the same script; blocked with the certificate).
 - DMG or PKG:
   - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum, uninstaller;
   - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall;

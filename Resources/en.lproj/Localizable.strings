@@ -161,3 +161,4 @@
 "网络请求失败：%@" = "Network request failed: %@";
 "GitHub 返回 HTTP %lld" = "GitHub returned HTTP %lld";
 "更新信息格式无法识别" = "The update information could not be read";
+"预览版为 ad-hoc 签名；下载后首次启动需在“系统设置 → 隐私与安全性”中允许运行。" = "Preview builds are ad-hoc signed; after downloading, allow the new version under System Settings → Privacy & Security on first launch.";
