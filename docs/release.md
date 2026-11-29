@@ -11,7 +11,21 @@ pre-release.
    The CI and release workflows check out the full history (`fetch-depth: 0`),
    and the package job fails if `CFBundleVersion` is not the commit count; a
    shallow checkout would produce build 1.
-2. Move the `CHANGELOG.md` entries from `[Unreleased]` into a dated section.
+2. Add exactly one `type/*` label to every pull request. `Scripts/release.sh`
+   generates the dated CHANGELOG section from the merged PR titles, grouped by
+   that label:
+
+   | label | section |
+   | --- | --- |
+   | `type/feature` | Added |
+   | `type/fix` | Fixed |
+   | `type/security` | Security |
+   | `type/docs`, `type/internal` | not listed |
+
+   Keep `[Unreleased]` empty; the script refuses to release when it contains
+   hand-written text. Write PR titles as user-facing sentences, because they
+   become the changelog lines. `.github/workflows/pr-labels.yml` enforces one
+   `type/*` label per PR.
 3. Update the test count in `README.md`, `README.zh-CN.md`, `CLAUDE.md` and
    `docs/maintenance.md` if the suite size changed.
 4. Check the documentation for behavior that changed since the last release.
@@ -50,6 +64,9 @@ Run on a macOS VM (see `docs/maintenance.md` for VM setup):
 
 ## 3. Build the DMG
 
+`Scripts/release.sh` leaves the DMG to the release workflow; to inspect a build
+locally, run:
+
 ```bash
 Scripts/build-dmg.sh
 ```
@@ -67,24 +84,54 @@ and `CFBundleVersion` before publishing. Prereleases are included on purpose
 
 ## 4. Tag and publish
 
+Prepare the release locally: `Scripts/release.sh` runs the tests, checks the PR
+labels, generates the CHANGELOG section, commits it as `Release <tag>`, and
+creates the annotated tag.
+
 ```bash
-git tag -a v0.3.0-alpha.1 -m "RemoteDrive 0.3.0-alpha.1"
-git push origin main
-git push origin v0.3.0-alpha.1
+Scripts/release.sh v0.3.0-alpha.5 --dry-run   # preflight and section only
+Scripts/release.sh v0.3.0-alpha.5
 ```
+
+`--since <tag>` overrides the base tag (default: the newest `v*` tag), which is
+useful when the previous release never shipped. The tag must start with
+`VERSION`.
+
+Push and publish with the script, which also waits for the workflow and verifies
+the published DMG (checksum, `RemoteDriveVersion`, build number and
+architectures):
+
+```bash
+Scripts/release.sh v0.3.0-alpha.5 --push
+```
+
+Or push the prepared commit and tag by hand:
+
+```bash
+git push origin main
+git push origin v0.3.0-alpha.5
+```
+
+If the workflow fails after the tag was pushed, fix the cause and rerun the
+workflow (`gh run rerun <id>`) or publish from the existing tag by hand; do not
+rerun `release.sh`, because its release commit and tag already exist. If the
+tag never reached the runner, delete and re-push it to trigger the workflow
+again.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which rebuilds the
 universal DMG on a macOS runner and creates a GitHub pre-release with the DMG
 and its checksum. The tag must start with the `VERSION` value (a suffix such as
 `-alpha.1` is allowed).
 
-If the workflow is unavailable, create the release manually:
+If the workflow is unavailable, build from the tagged commit and create the
+release manually:
 
 ```bash
-gh release create v0.3.0-alpha.1 \
+Scripts/build-dmg.sh
+gh release create v0.3.0-alpha.5 \
   build/RemoteDrive-0.3.0-universal.dmg \
   build/RemoteDrive-0.3.0-universal.dmg.sha256 \
-  --title "RemoteDrive 0.3.0-alpha.1" --prerelease --generate-notes
+  --title "RemoteDrive 0.3.0-alpha.5" --prerelease --generate-notes
 ```
 
 Verify that the release notes call out the ad-hoc signing limitation, the
