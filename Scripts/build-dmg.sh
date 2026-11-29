@@ -31,7 +31,9 @@ hdiutil create \
     -ov -format UDZO \
     "$DMG" >/dev/null
 
-shasum -a 256 "$DMG" | tee "$DMG.sha256"
+# Write a checksum that verifies from the download directory (`shasum -c`),
+# so it must contain the bare file name, not an absolute build path.
+(cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")") | tee "$DMG.sha256"
 echo "built: $DMG"
 echo "note: ad-hoc signed; users must allow it in System Settings > Privacy & Security"
 echo "      (or remove the quarantine attribute) before the first launch."

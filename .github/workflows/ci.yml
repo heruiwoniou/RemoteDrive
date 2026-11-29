@@ -41,3 +41,6 @@ jobs:
             build/RemoteDrive.app/Contents/Info.plist)" = "$(head -n1 VERSION)"
       - name: Build DMG
         run: Scripts/build-dmg.sh
+      - name: Verify checksum file
+        working-directory: build
+        run: shasum -a 256 -c RemoteDrive-*-universal.dmg.sha256
