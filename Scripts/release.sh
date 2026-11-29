@@ -2,10 +2,14 @@
 # Prepares and publishes a release.
 #
 #   Scripts/release.sh <tag> [--since <tag>] [--dry-run] [--push] [--skip-tests]
+#                       [--allow-empty]
 #
 # The CHANGELOG section is generated from merged pull requests by
 # Scripts/changelog.sh and classified by their type/* labels, so [Unreleased]
-# must stay empty between releases.
+# must stay empty between releases. A release whose section would be empty is
+# rejected: internal/docs changes do not give users a reason to upgrade. Pass
+# --allow-empty only when the artifact itself must change (for example a build
+# metadata or packaging fix) and explain it in the release notes.
 #
 # Without --push the script commits the generated changelog and creates the
 # annotated tag, then prints the push commands. With --push it also pushes
@@ -17,7 +21,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
 usage() {
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
 }
 die() {
     echo "error: $*" >&2
@@ -32,6 +36,7 @@ since=""
 dry_run=0
 push=0
 skip_tests=0
+allow_empty=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --since)
@@ -49,6 +54,10 @@ while [ $# -gt 0 ]; do
             ;;
         --skip-tests)
             skip_tests=1
+            shift
+            ;;
+        --allow-empty)
+            allow_empty=1
             shift
             ;;
         -h|--help)
@@ -119,7 +128,13 @@ else
     Scripts/changelog.sh > "$tmp/section.md"
 fi
 if [ ! -s "$tmp/section.md" ]; then
-    echo "warning: no labelled PRs since ${base:-the beginning}; the section will only have a heading" >&2
+    if [ "$allow_empty" -eq 1 ]; then
+        echo "warning: no labelled PRs since ${base:-the beginning}; continuing because --allow-empty was given" >&2
+    else
+        die "no labelled PRs since ${base:-the beginning}: the CHANGELOG section would be empty.
+Internal and documentation changes do not give users a reason to upgrade. Accumulate user-facing
+changes, or pass --allow-empty for an artifact-only release and explain it in the release notes."
+    fi
 fi
 
 date=$(date +%F)

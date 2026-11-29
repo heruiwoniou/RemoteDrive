@@ -97,6 +97,11 @@ Scripts/release.sh v0.3.0-alpha.5
 useful when the previous release never shipped. The tag must start with
 `VERSION`.
 
+The script refuses to tag when the generated section is empty: a release that
+only contains `type/internal` or `type/docs` changes gives users no reason to
+upgrade. For an artifact-only release (a build-metadata, packaging or signing
+fix), pass `--allow-empty` and explain the reason in the release notes.
+
 Push and publish with the script, which also waits for the workflow and verifies
 the published DMG (checksum, `RemoteDriveVersion`, build number and
 architectures):
