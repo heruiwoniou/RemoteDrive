@@ -37,6 +37,9 @@ after sshfs exits, the ControlMaster dies, the network recovers, or the machine 
 disconnected connections are not restored automatically.
 Ejecting `RemoteDrive` in Finder first warns that connections remain and automatically disconnects them all; ejecting
 again then succeeds.
+"Copy Diagnostics" in the menu and main window produces a redacted support report (versions, mount table, recent
+logs) on the pasteboard and under `~/Library/Logs/RemoteDrive/`; `unmount.log` rotates at 256 KB. The UI follows
+the system language (English / Simplified Chinese).
 On quit the app only performs a quick cancellation (about 0.5 seconds, briefly waiting for sshfs to exit on each
 connection before returning); the actual unmount/cleanup is done by the separate `remotedrive-unmount` process;
 when `umount` is refused (EPERM on a dead mount) it falls back to DiskArbitration, and leftover mounts are cleaned up
@@ -44,7 +47,7 @@ precisely on the next connection.
 
 ```bash
 swift build
-swift test                                       # 68 swift-testing unit tests
+swift test                                       # 82 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

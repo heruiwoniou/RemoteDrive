@@ -7,6 +7,11 @@
 # time the process exit, then check that the teardown helper removed every
 # submount and detached the volume.
 #
+# The helper's own watchdog is 180 s. Unmounting a dead FUSE-T mount usually
+# takes 1-2 s but the kernel occasionally keeps it busy for ~60-80 s, so the
+# post-quit wait below is 160 s: the invariant is "eventually no leftovers",
+# not a fixed SLA.
+#
 # Keep at least one read-only autoConnect connection in the VM: a FUSE-T
 # helper that outlives sshfs leaves an un-unmountable mount, and the read-only
 # case (`--volname <name> -r --dontbrowse=true`) is how that bug used to slip
@@ -89,7 +94,7 @@ for i in $(seq 1 "$RUNS"); do
     elapsed=$(( $(now_ms) - started ))
     echo "  app exited in ${elapsed}ms"
 
-    for _ in $(seq 1 160); do
+    for _ in $(seq 1 640); do
         [ "$(submount_count)" -eq 0 ] && [ "$(run_state)" = "" ] && break
         sleep 0.25
     done

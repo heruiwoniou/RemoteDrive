@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import RemoteDriveCore
 import ServiceManagement
 
 /// Login item registration via `SMAppService.mainApp` (macOS 13+).
@@ -38,17 +39,17 @@ final class LoginItem: ObservableObject {
     var statusDescription: String {
         switch status {
         case .enabled:
-            return "已启用：登录时自动启动，并按连接的「启动时自动连接」设置挂载。"
+            return localized("已启用：登录时自动启动，并按连接的「启动时自动连接」设置挂载。")
         case .notRegistered:
-            return "未启用：登录后需要手动打开 RemoteDrive。"
+            return localized("未启用：登录后需要手动打开 RemoteDrive。")
         case .requiresApproval:
-            return "已在系统中注册，但被「登录项」设置阻止。请在系统设置里允许它。"
+            return localized("已在系统中注册，但被「登录项」设置阻止。请在系统设置里允许它。")
         case .notFound:
             // Seen on a freshly installed bundle that the system has not
             // registered yet; opening the switch registers it.
-            return "未启用：系统还没登记这个应用。打开开关即可注册；若注册失败，请把 RemoteDrive 放到「应用程序」文件夹。"
+            return localized("未启用：系统还没登记这个应用。打开开关即可注册；若注册失败，请把 RemoteDrive 放到「应用程序」文件夹。")
         @unknown default:
-            return "状态未知（\(status.rawValue)）。"
+            return localized("状态未知（%lld）。", status.rawValue)
         }
     }
 
@@ -76,13 +77,13 @@ final class LoginItem: ObservableObject {
 
     private static func describe(_ error: Error) -> String {
         let nsError = error as NSError
-        var text = "设置登录项失败：\(nsError.localizedDescription)"
+        var text = localized("设置登录项失败：%@", nsError.localizedDescription)
         // The usual failure for a build that is not in a writable location or
         // is not signed well enough for background task management.
         if nsError.domain == "SMAppServiceErrorDomain" {
             text += "（\(nsError.code)）"
         }
-        text += "\n提示：应用需要放在「应用程序」文件夹，并且需要有效签名。"
+        text += localized("\n提示：应用需要放在「应用程序」文件夹，并且需要有效签名。")
         return text
     }
 }

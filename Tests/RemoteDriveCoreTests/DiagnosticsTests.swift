@@ -1,0 +1,115 @@
+import Foundation
+import Testing
+@testable import RemoteDriveCore
+
+@Suite("Diagnostics")
+struct DiagnosticsTests {
+    @Test func redactsCredentialLookingValues() {
+        let input = """
+        \u{5BC6}\u{7801}=hunter2
+        REMOTEDRIVE_ASKPASS_TOKEN=abc123
+        ssh://me:secretpw@example.com/path
+        passphrase: topsecret
+        ordinary line: tokenization is fine
+        """
+        let output = Diagnostics.redact(input)
+        #expect(!output.contains("hunter2"))
+        #expect(!output.contains("abc123"))
+        #expect(!output.contains("secretpw"))
+        #expect(!output.contains("topsecret"))
+        #expect(output.contains("<redacted>"))
+        #expect(output.contains("tokenization is fine"))
+    }
+
+    @Test func reportHasSectionsAndConnectionSummary() {
+        let connection = Connection(
+            name: "diag-test",
+            host: "example.com",
+            port: 2222,
+            username: "tester",
+            remotePath: "~/data",
+            auth: .agent,
+            readOnly: true,
+            autoConnect: true
+        )
+        let report = Diagnostics.makeReport(connections: [connection])
+        #expect(report.contains("RemoteDrive diagnostics"))
+        #expect(report.contains("== Mount table ("))
+        #expect(report.contains("== Connections (1) =="))
+        #expect(report.contains("- diag-test: tester@example.com:2222 ~/data"))
+        #expect(report.contains("read-only"))
+        #expect(report.contains("autoConnect"))
+        #expect(report.contains("== Logs =="))
+        #expect(report.hasSuffix("\n"))
+    }
+
+    @Test func writeCreatesPrivateFile() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("remotedrive-diagnostics-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let url = try Diagnostics.write("secret=value\n", to: directory)
+        let contents = try String(contentsOf: url, encoding: .utf8)
+        #expect(contents == "secret=value\n")
+
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o600)
+    }
+}
+
+@Suite("Log rotation")
+struct LogRotationTests {
+    private func makeDirectory() throws -> URL {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("remotedrive-log-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(
+            at: url,
+            withIntermediateDirectories: true
+        )
+        return url
+    }
+
+    private func write(_ text: String, to url: URL) throws {
+        try Data(text.utf8).write(to: url)
+    }
+
+    @Test func smallFileIsLeftAlone() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("unmount.log")
+        try write("small", to: url)
+
+        LogRotation.rotateIfNeeded(url, maxBytes: 100, keep: 2)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(!FileManager.default.fileExists(atPath: url.path + ".1"))
+    }
+
+    @Test func largeFileBecomesFirstArchive() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("unmount.log")
+        try write(String(repeating: "a", count: 200), to: url)
+
+        LogRotation.rotateIfNeeded(url, maxBytes: 100, keep: 2)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let archived = try String(contentsOfFile: url.path + ".1", encoding: .utf8)
+        #expect(archived.count == 200)
+    }
+
+    @Test func archivesShiftAndOldestIsDropped() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("unmount.log")
+
+        try write(String(repeating: "old", count: 80), to: url)
+        LogRotation.rotateIfNeeded(url, maxBytes: 100, keep: 2)
+        try write(String(repeating: "new", count: 80), to: url)
+        LogRotation.rotateIfNeeded(url, maxBytes: 100, keep: 2)
+
+        let first = try String(contentsOfFile: url.path + ".1", encoding: .utf8)
+        let second = try String(contentsOfFile: url.path + ".2", encoding: .utf8)
+        #expect(first.hasPrefix("new"))
+        #expect(second.hasPrefix("old"))
+        #expect(!FileManager.default.fileExists(atPath: url.path + ".3"))
+    }
+}

@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "RemoteDrive 设置"
+            window.title = localized("RemoteDrive 设置")
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(
                 rootView: PreferencesView(
@@ -160,6 +160,7 @@ struct MenuContent: View {
             AppDelegate.shared.showPreferences()
         }
         .keyboardShortcut(",", modifiers: .command)
+        Button("复制诊断信息") { model.copyDiagnostics() }
         Divider()
         Button("退出 RemoteDrive") {
             NSApp.terminate(nil)
@@ -181,7 +182,8 @@ struct MenuContent: View {
     }
 
     private func toggle(_ connection: Connection) {
-        if model.status(for: connection).isMounted {
+        let status = model.status(for: connection)
+        if status.isBusy || status.isMounted {
             model.disconnect(connection)
         } else {
             model.connect(connection)
@@ -209,15 +211,23 @@ struct MainView: View {
             }
         }
         .alert(
-            "出错了",
+            alertTitle,
             isPresented: Binding(
-                get: { model.lastError != nil },
-                set: { if !$0 { model.lastError = nil } }
+                get: { alertMessage != nil },
+                set: {
+                    if !$0 {
+                        model.lastError = nil
+                        model.lastNotice = nil
+                    }
+                }
             )
         ) {
-            Button("好") { model.lastError = nil }
+            Button("好") {
+                model.lastError = nil
+                model.lastNotice = nil
+            }
         } message: {
-            Text(model.lastError ?? "")
+            Text(alertMessage ?? "")
         }
         .sheet(item: $model.pendingHostKey) { prompt in
             HostKeySheet(model: model, prompt: prompt)
@@ -276,6 +286,13 @@ struct MainView: View {
                 Button("全部断开") { model.disconnectAll() }
                 Button("全部连接") { model.connectAll() }
                 Button {
+                    model.copyDiagnostics()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .help("复制诊断信息")
+                .accessibilityLabel("复制诊断信息")
+                Button {
                     AppDelegate.shared.showPreferences()
                 } label: {
                     Label("设置", systemImage: "gearshape")
@@ -296,9 +313,22 @@ struct MainView: View {
         .navigationTitle("RemoteDrive")
     }
 
+    private var alertTitle: LocalizedStringKey {
+        model.lastError != nil ? "出错了" : "RemoteDrive"
+    }
+
+    private var alertMessage: String? {
+        model.lastError ?? model.lastNotice
+    }
+
     private var summary: String {
         let mounted = model.connections.filter { model.status(for: $0).isMounted }.count
-        return "\(model.connections.count) 个连接，\(mounted) 个已连接 · \(RemoteDrivePaths.volumeRoot.path)"
+        return localized(
+            "%lld 个连接，%lld 个已连接 · %@",
+            model.connections.count,
+            mounted,
+            RemoteDrivePaths.volumeRoot.path
+        )
     }
 }
 
@@ -341,20 +371,33 @@ struct ConnectionRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Button {
-                if model.status(for: connection).isMounted {
+            if model.status(for: connection).isBusy {
+                // Cancelling reuses the disconnect path: the in-flight engine
+                // is dropped and `unmount()` flips its cancelled flag, so the
+                // mount stops at the next stage boundary.
+                Button {
                     model.disconnect(connection)
-                } else {
-                    model.connect(connection)
+                } label: {
+                    Image(systemName: "xmark.circle")
                 }
-            } label: {
-                Image(systemName: model.status(for: connection).isMounted
-                      ? "eject.fill" : "play.fill")
+                .buttonStyle(.borderless)
+                .help("取消连接")
+                .accessibilityLabel("取消连接")
+            } else {
+                Button {
+                    if model.status(for: connection).isMounted {
+                        model.disconnect(connection)
+                    } else {
+                        model.connect(connection)
+                    }
+                } label: {
+                    Image(systemName: model.status(for: connection).isMounted
+                          ? "eject.fill" : "play.fill")
+                }
+                .buttonStyle(.borderless)
+                .help(model.status(for: connection).isMounted ? "断开" : "连接")
+                .accessibilityLabel(model.status(for: connection).isMounted ? "断开" : "连接")
             }
-            .buttonStyle(.borderless)
-            .disabled(model.status(for: connection).isBusy)
-            .help(model.status(for: connection).isMounted ? "断开" : "连接")
-            .accessibilityLabel(model.status(for: connection).isMounted ? "断开" : "连接")
 
             Button {
                 model.reveal(connection)

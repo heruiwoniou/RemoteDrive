@@ -13,19 +13,19 @@ enum ConnectionStatus: Equatable {
     var label: String {
         switch self {
         case .idle:
-            return "未连接"
+            return localized("未连接")
         case .connecting(let stage):
             switch stage {
-            case .volume: return "准备磁盘映像…"
-            case .hostKey: return "校验主机密钥…"
-            case .connecting: return "正在连接…"
-            case .remotePath: return "检查远端目录…"
-            case .mounting: return "正在挂载…"
+            case .volume: return localized("准备磁盘映像…")
+            case .hostKey: return localized("校验主机密钥…")
+            case .connecting: return localized("正在连接…")
+            case .remotePath: return localized("检查远端目录…")
+            case .mounting: return localized("正在挂载…")
             }
         case .mounted:
-            return "已连接"
+            return localized("已连接")
         case .failed(let message):
-            return "错误：\(message)"
+            return localized("错误：%@", message)
         }
     }
 
@@ -57,9 +57,12 @@ struct SetupStatus {
     var fuseTInstalled = false
     var sshfsInstalled = false
     var volumeReady = false
+    var volumeIssue: String?
     var checked = false
 
-    var isReady: Bool { fuseTInstalled && sshfsInstalled && volumeReady }
+    var isReady: Bool {
+        fuseTInstalled && sshfsInstalled && volumeReady && volumeIssue == nil
+    }
 }
 
 @MainActor
@@ -77,6 +80,8 @@ final class AppModel: ObservableObject {
     @Published var pendingHostKey: HostKeyPrompt?
     @Published var pendingSecret: SecretPrompt?
     @Published var lastError: String?
+    /// One-shot confirmation for actions that do not need an error alert.
+    @Published var lastNotice: String?
 
     private var engines: [UUID: MountEngine] = [:]
     private var trustedOnce: Set<UUID> = []
@@ -111,7 +116,7 @@ final class AppModel: ObservableObject {
             try RemoteDrivePaths.ensureDirectories()
             connections = try store.load()
         } catch {
-            lastError = "读取连接失败：\(error)"
+            lastError = localized("读取连接失败：%@", String(describing: error))
         }
         AppInstance.recordCurrentPID()
 
@@ -151,15 +156,26 @@ final class AppModel: ObservableObject {
         let fuse = fm.fileExists(atPath: "/Library/Application Support/fuse-t")
         let sshfs = fm.isExecutableFile(atPath: RemoteDrivePaths.sshfs)
         var volume = SparsebundleManager().isAttached()
+        var volumeIssue: String?
 
         if !volume, fuse, sshfs {
-            volume = (try? SparsebundleManager().ensureAttached()) != nil
+            do {
+                try SparsebundleManager().ensureAttached()
+                volume = true
+            } catch {
+                // A volume-name conflict means another disk is already called
+                // "RemoteDrive"; attaching then lands on "RemoteDrive 1", where
+                // none of the connections would be visible. Surface the reason
+                // instead of a bare "not ready" row.
+                volumeIssue = String(describing: error)
+            }
         }
 
         let status = SetupStatus(
             fuseTInstalled: fuse,
             sshfsInstalled: sshfs,
             volumeReady: volume,
+            volumeIssue: volumeIssue,
             checked: true
         )
         await MainActor.run {
@@ -218,7 +234,7 @@ final class AppModel: ObservableObject {
         do {
             connections = try store.load()
         } catch {
-            lastError = "读取连接失败：\(error)"
+            lastError = localized("读取连接失败：%@", String(describing: error))
         }
     }
 
@@ -231,7 +247,7 @@ final class AppModel: ObservableObject {
                 connect(stored)
             }
         } catch {
-            lastError = "保存连接失败：\(error)"
+            lastError = localized("保存连接失败：%@", String(describing: error))
         }
     }
 
@@ -245,7 +261,7 @@ final class AppModel: ObservableObject {
             }
             reloadConnections()
         } catch {
-            lastError = "保存连接失败：\(error)"
+            lastError = localized("保存连接失败：%@", String(describing: error))
         }
     }
 
@@ -257,7 +273,7 @@ final class AppModel: ObservableObject {
             statuses[connection.id] = nil
             reloadConnections()
         } catch {
-            lastError = "删除连接失败：\(error)"
+            lastError = localized("删除连接失败：%@", String(describing: error))
         }
     }
 
@@ -308,7 +324,7 @@ final class AppModel: ObservableObject {
                     guard let self, self.engines[connectionID] === engine else { return }
                     self.engines[connectionID] = nil
                     if case .trustRequired(let keys) = error {
-                        self.statuses[connectionID] = .failed("等待确认主机密钥")
+                        self.statuses[connectionID] = .failed(localized("等待确认主机密钥"))
                         self.pendingHostKey = HostKeyPrompt(connection: connection, keys: keys)
                         return
                     }
@@ -319,7 +335,7 @@ final class AppModel: ObservableObject {
                     // dropped session leaves the same debris behind, so this
                     // applies to reconnect attempts too.
                     if case .staleMount(let mountPoint) = error {
-                        self.statuses[connectionID] = .failed("正在清理残留挂载…")
+                        self.statuses[connectionID] = .failed(localized("正在清理残留挂载…"))
                         self.recoverStaleMount(
                             connection: connection,
                             mountPoint: mountPoint
@@ -373,11 +389,13 @@ final class AppModel: ObservableObject {
                     self.connect(connection, retrying: true)
                 } else {
                     let detail = CleanupService.lastUnmountOutput
-                    self.statuses[connectionID] = .failed(
-                        "残留挂载无法自动清理：\(mountPoint)"
-                            + (detail.isEmpty ? "" : "（\(detail)）")
-                            + "。请在终端运行 sudo umount -f \(mountPoint) 后重试。"
+                    var message = localized("残留挂载无法自动清理：%@", mountPoint)
+                    if !detail.isEmpty { message += " (\(detail))" }
+                    message += localized(
+                        "。请在终端运行 sudo umount -f %@ 后重试。",
+                        mountPoint
                     )
+                    self.statuses[connectionID] = .failed(message)
                 }
             }
         }
@@ -457,7 +475,11 @@ final class AppModel: ObservableObject {
                 "giving up \(connection.name, privacy: .public) after \(state.attempts, privacy: .public) attempts"
             )
             statuses[id] = .failed(
-                "\(reason)；已自动重连 \(state.attempts) 次仍未成功，可手动点「连接」"
+                localized(
+                    "%@；已自动重连 %lld 次仍未成功，可手动点「连接」",
+                    reason,
+                    state.attempts
+                )
             )
             return
         }
@@ -480,8 +502,12 @@ final class AppModel: ObservableObject {
         }
         retries[id] = state
         statuses[id] = .failed(
-            "\(reason)；\(Int(delay)) 秒后重连"
-                + "（第 \(attempt)/\(ReconnectPolicy.maxAttempts) 次）"
+            localized("%@；%lld 秒后重连", reason, Int(delay))
+                + localized(
+                    "（第 %lld/%lld 次）",
+                    attempt,
+                    ReconnectPolicy.maxAttempts
+                )
         )
     }
 
@@ -540,7 +566,7 @@ final class AppModel: ObservableObject {
             guard engines[id] === engine else { continue }
             if !sshfsAlive {
                 engines[id] = nil
-                let reason = "连接已断开（sshfs 已退出）"
+                let reason = localized("连接已断开（sshfs 已退出）")
                 Self.log.error("health: sshfs gone for \(connection.name, privacy: .public)")
                 statuses[id] = .failed(reason)
                 scheduleReconnect(connection, reason: reason)
@@ -560,7 +586,7 @@ final class AppModel: ObservableObject {
             Self.log.error(
                 "health: master gone for \(connection.name, privacy: .public), rebuilding"
             )
-            restart(connection, reason: "SSH 主连接已断开")
+            restart(connection, reason: localized("SSH 主连接已断开"))
         }
     }
 
@@ -571,7 +597,7 @@ final class AppModel: ObservableObject {
         guard desired.contains(id), connection.reconnect else { return }
         if let engine = engines[id] {
             engines[id] = nil
-            statuses[id] = .failed("\(reason)，正在重建连接…")
+            statuses[id] = .failed(localized("%@，正在重建连接…", reason))
             DispatchQueue.global(qos: .userInitiated).async {
                 engine.unmount()
             }
@@ -581,7 +607,7 @@ final class AppModel: ObservableObject {
     }
 
     private static func sessionEndReason(status: Int32, log: String) -> String {
-        let base = "连接已断开（sshfs 退出码 \(status)）"
+        let base = localized("连接已断开（sshfs 退出码 %lld）", status)
         let line = log
             .split(whereSeparator: \.isNewline)
             .map { String($0).trimmingCharacters(in: .whitespaces) }
@@ -600,7 +626,7 @@ final class AppModel: ObservableObject {
         pendingHostKey = nil
         // The user declined: do not let a wake-up or a retry prompt again.
         desired.remove(prompt.connection.id)
-        statuses[prompt.connection.id] = .failed("主机密钥未确认")
+        statuses[prompt.connection.id] = .failed(localized("主机密钥未确认"))
     }
 
     func disconnect(_ connection: Connection) {
@@ -637,7 +663,7 @@ final class AppModel: ObservableObject {
     /// attempt succeeds.
     private func handleEjectRequest() {
         Self.log.notice("eject requested: disconnecting all connections")
-        lastError = "已按弹出请求断开全部连接，请几秒后再次弹出 RemoteDrive。"
+        lastError = localized("已按弹出请求断开全部连接，请几秒后再次弹出 RemoteDrive。")
         disconnectAll()
     }
 
@@ -655,6 +681,32 @@ final class AppModel: ObservableObject {
         let path = RemoteDrivePaths.mountPoint(for: connection.name).path
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(path, forType: .string)
+    }
+
+    /// Builds the support report, copies it to the pasteboard, and leaves a
+    /// copy under ~/Library/Logs/RemoteDrive so it survives a pasteboard reset.
+    /// Version probes and log tails run off the main thread.
+    func copyDiagnostics() {
+        let connections = self.connections
+        Task {
+            let report = await Task.detached(priority: .userInitiated) {
+                Diagnostics.makeReport(connections: connections)
+            }.value
+
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(report, forType: .string)
+
+            do {
+                let url = try Diagnostics.write(report)
+                lastNotice = localized("诊断信息已复制，并保存到 %@", url.path)
+            } catch {
+                lastNotice = localized(
+                    "诊断信息已复制，但保存报告失败：%@",
+                    error.localizedDescription
+                )
+            }
+        }
     }
 
     // MARK: - Secrets

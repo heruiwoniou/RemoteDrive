@@ -27,8 +27,10 @@ public enum VolumeEjectPolicy {
         guard submountCount > 0 else { return .approve }
 
         return .dissent(
-            message: "RemoteDrive 还有 \(submountCount) 个连接，正在自动断开；"
-                + "请几秒后再次弹出。"
+            message: localized(
+                "RemoteDrive 还有 %lld 个连接，正在自动断开；请几秒后再次弹出。",
+                submountCount
+            )
         )
     }
 }

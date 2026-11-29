@@ -44,7 +44,7 @@ RemoteDrive.app (menu bar + main window)
 │   ├── Supervisor (ReachabilityMonitor: NWPathMonitor + wake notification)
 │   ├── VolumeEjectCoordinator (DiskArbitration approval: Finder eject coordination)
 │   ├── SetupWizard (FUSE-T/sshfs detection and install guidance)
-│   └── HostKeySheet / DiagnosticsView
+│   └── HostKeySheet / Copy Diagnostics buttons (footer + menu)
 ├── Core (RemoteDriveCore)
 │   ├── ConnectionStore          // connection metadata, JSON
 │   ├── Preferences              // global preferences (UserDefaults pref.*), defaults for new connections
@@ -58,8 +58,11 @@ RemoteDrive.app (menu bar + main window)
 │   ├── ReconnectPolicy          // backoff table: 2/4/8/16/32/60 seconds, at most 6 attempts
 │   ├── VolumeEjectPolicy        // eject approval decisions and copy
 │   ├── CleanupService           // SIGTERM / umount -f / helper cleanup
+│   ├── MountPointProbe          // bounded rmdir probe (never readdir a dead mount point)
 │   ├── DiskArbitrationUnmount   // DADiskUnmount fallback when umount is refused (dedicated thread + timeout)
-│   └── Diagnostics              // os.Logger + file logging
+│   ├── Diagnostics              // support report (versions, mount table, log tails) + redaction
+│   └── LogRotation              // size-based rotation for unmount.log
+├── Resources                    // en.lproj / zh-Hans.lproj Localizable.strings (copied into the app bundle)
 └── Helpers
     └── RemoteDriveAskpass       // SSH_ASKPASS helper
         ↕ Unix socket (0600, peer UID check)

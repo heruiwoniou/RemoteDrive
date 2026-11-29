@@ -9,7 +9,7 @@ The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / 
 
 ```bash
 swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
-swift test                      # swift-testing unit tests (currently 68)
+swift test                      # swift-testing unit tests (currently 82)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/install-vm-app.sh       # Build and install to the test VM, ~ /Applications/RemoteDrive.app
@@ -85,6 +85,11 @@ changes with real input.
 - Any filesystem call on a dead mount can block forever. Only use `MountTable` (`getmntinfo`) to decide
   "is something mounted"; do not use `FileManager.fileExists`, `contentsOfDirectory`,
   `URL(fileURLWithPath:)`, `URL.standardizedFileURL` — they all `stat`.
+- A FUSE-T mount can disappear from `getmntinfo` while the kernel still routes lookups for its mount-point
+  directory to the dead filesystem; `getmntinfo` alone is therefore not enough before touching the path.
+  Use `MountPointProbe.inspect` (phase-2 §5.18): it probes with a bounded `rmdir(2)` (`.ready` / `.nonEmpty` /
+  `.blocked`), tolerates `.DS_Store`/`.fseventsd`, and allows one in-flight probe per path. It also removes an
+  empty stale directory, so the caller recreates it with `mkdir(..., 0700)`. Do not replace it with readdir.
 - Delete empty mount-point directories with `rmdir(2)` (`CleanupService.removeMountPointIfEmpty`): it does not read
   the directory and returns `ENOTEMPTY` when it is non-empty. Enumerating with `FileManager` would hang the helper
   on a dead mount.
@@ -112,6 +117,8 @@ changes with real input.
 - A remote path `~` is expanded by the authenticated ControlMaster running `printf '%s' "$HOME"` (neither
   sftp-server nor quoted pre-check commands expand `~`); `~user` is rejected outright.
 - Runtime paths (ControlPath, known_hosts, socket) must not contain spaces; FUSE/OpenSSH option parsing breaks.
+  `ConnectionName.sanitize` enforces this by replacing whitespace runs with `-` and by precomposing to NFC, so
+  `isSafe` can stay a strict "sanitize is a no-op" check. Do not relax it to only trim the ends.
 - askpass is wired to ssh through the `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE=force` / `DISPLAY` /
   `REMOTEDRIVE_ASKPASS_*` variables (all other environment variables are inherited as usual); ssh uses `getpwuid`
   to find the home directory and does not depend on `HOME`.
@@ -151,6 +158,37 @@ changes with real input.
 - `SparsebundleManager`'s `attach`/`detach`/`ensureAttached` must hold an in-process `NSRecursiveLock`: multiple
   connections concurrently notice the volume is not mounted and `hdiutil attach` at the same time; the loser reports
   `no mountable file systems` and leaves behind a "disk attached, volume not mounted" state.
+
+**Diagnostics and logs** (phase-2 §5.16)
+
+- `Diagnostics.makeReport` may read log files and run `pkgutil`/`sshfs --version`, so it must stay off the main
+  thread (the app wraps it in `Task.detached`). It must never stat a mount point: the mount section comes from
+  `MountTable.entries()`.
+- Every section of the report goes through `Diagnostics.redact`. The redaction patterns are narrow on purpose
+  (`<key>=value`, `<key>: value`, `ssh://user:password@`); when you add a new credential-looking field,
+  add it to `credentialKeys` **and** to `DiagnosticsTests`. A missing key fails open and leaks the value into a file
+  the user may paste into a public issue.
+- The saved report is 0600 inside a 0700 directory; keep it that way. The pasteboard copy and the file must contain
+  the same redacted text.
+- `HelperLog.write` calls `LogRotation.rotateIfNeeded` before appending. Do not grow `unmount.log` without rotation:
+  it is the only log kept across launches and the one support requests always ask for. Archives are
+  `unmount.log.1`/`.2`, at most two.
+- Connection names are path components: `/`, `:`, `,`, `\` and whitespace runs become `-`, names are NFC, truncated
+  to 64 characters, and collisions get a case-insensitive ` (2)` suffix. Renaming rules live in `ConnectionName`;
+  do not build mount-point paths from the raw `Connection.name`.
+- A volume-name conflict (`SparsebundleError.volumeNameConflict`) is reported through `SetupStatus.volumeIssue` and
+  shown on the setup page. Keep it visible: without it the sparsebundle silently attaches as "RemoteDrive 1".
+
+**Localization** (phase-2 §5.17)
+
+- The `.strings` keys are the Chinese source strings. `Resources/en.lproj` translates them;
+  `Resources/zh-Hans.lproj` maps each key to itself. `Scripts/build-app.sh` copies both into
+  `Contents/Resources` — a new `.lproj` that is not copied will silently fall back to Chinese.
+- SwiftUI localizes string **literals** automatically. Any `String` built in code (status labels, alerts,
+  computed summaries) must go through `localized(_:_:)` (RemoteDriveCore) or it stays Chinese in the English UI.
+  Do not wrap `Text` around a ternary of literals without `LocalizedStringKey(...)`.
+- Format keys use `%@`/`%lld` and must match the arguments passed to `localized`; update the en table whenever
+  a key changes, otherwise the lookup falls back to the Chinese key.
 
 **Launch order**
 

@@ -28,6 +28,13 @@ struct SetupView: View {
                 detail: "APFS sparsebundle，挂载后出现在 Finder 的「位置」中"
             )
 
+            if let issue = model.setup.volumeIssue {
+                Text(issue)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if !model.setup.isReady {
                 Text("安装 FUSE-T 后回到这里点「重新检测」。安装过程需要管理员密码，RemoteDrive 不会代你执行。")
                     .font(.callout)
@@ -171,7 +178,7 @@ struct ConnectionEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(isNew ? "新建连接" : "编辑连接")
+            Text(LocalizedStringKey(isNew ? "新建连接" : "编辑连接"))
                 .font(.headline)
                 .padding(20)
 
@@ -213,7 +220,7 @@ struct ConnectionEditor: View {
                             .foregroundStyle(.red)
                     }
 
-                    Text("主机、端口、用户名、密钥和跳板机都取自 ~/.ssh/config。主机密钥由 ssh 用 ~/.ssh/known_hosts 校验：首次连接请先在终端运行 ssh \(sshAlias.isEmpty ? "<主机名>" : sshAlias) 确认。")
+                    Text("主机、端口、用户名、密钥和跳板机都取自 ~/.ssh/config。主机密钥由 ssh 用 ~/.ssh/known_hosts 校验：首次连接请先在终端运行 ssh \(sshAlias.isEmpty ? localized("<主机名>") : sshAlias) 确认。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -241,7 +248,9 @@ struct ConnectionEditor: View {
 
                     if authKind == .password || authKind == .key {
                         SecureField(
-                            authKind == .password ? "密码" : "私钥口令（可选）",
+                            LocalizedStringKey(
+                                authKind == .password ? "密码" : "私钥口令（可选）"
+                            ),
                             text: $password
                         )
                         Toggle("保存到钥匙串", isOn: $savePassword)
@@ -264,7 +273,7 @@ struct ConnectionEditor: View {
                 Spacer()
                 Button("取消") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(isNew ? "添加" : "保存") { save() }
+                Button(LocalizedStringKey(isNew ? "添加" : "保存")) { save() }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(20)
@@ -371,7 +380,7 @@ struct ConnectionEditor: View {
             }
         } else {
             guard let portValue = Int(port) else {
-                errorMessage = "端口必须是数字"
+                errorMessage = localized("端口必须是数字")
                 return
             }
 

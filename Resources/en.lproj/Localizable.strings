@@ -1,0 +1,145 @@
+/* RemoteDrive — English UI strings.
+   Keys are the Chinese source strings used by SwiftUI, so the Chinese
+   localization needs no separate text table (see zh-Hans.lproj). */
+
+/* Connection status */
+"未连接" = "Not connected";
+"准备磁盘映像…" = "Preparing disk image…";
+"校验主机密钥…" = "Verifying host key…";
+"正在连接…" = "Connecting…";
+"检查远端目录…" = "Checking remote folder…";
+"正在挂载…" = "Mounting…";
+"已连接" = "Connected";
+"错误：%@" = "Error: %@";
+"正在检查环境…" = "Checking environment…";
+"等待确认主机密钥" = "Waiting for host key confirmation";
+"正在清理残留挂载…" = "Cleaning up a leftover mount…";
+"连接已断开（sshfs 已退出）" = "Disconnected (sshfs exited)";
+"SSH 主连接已断开" = "SSH master connection closed";
+"连接已断开（sshfs 退出码 %lld）" = "Disconnected (sshfs exit code %lld)";
+"主机密钥未确认" = "Host key not confirmed";
+"%@，正在重建连接…" = "%@; rebuilding the connection…";
+"%@；已自动重连 %lld 次仍未成功，可手动点「连接」" = "%@; automatic reconnect failed after %lld attempts — click Connect to retry";
+"%@；%lld 秒后重连" = "%@; reconnecting in %lld s";
+"（第 %lld/%lld 次）" = " (attempt %lld of %lld)";
+"%@，正在重建连接…" = "%@; rebuilding the connection…";
+"残留挂载无法自动清理：%@" = "Could not clean up the leftover mount automatically: %@";
+"。请在终端运行 sudo umount -f %@ 后重试。" = ". Run sudo umount -f %@ in a terminal, then try again.";
+"已按弹出请求断开全部连接，请几秒后再次弹出 RemoteDrive。" = "All connections were disconnected for the eject request. Try ejecting RemoteDrive again in a few seconds.";
+"诊断信息已复制，并保存到 %@" = "Diagnostics copied and saved to %@";
+"诊断信息已复制，但保存报告失败：%@" = "Diagnostics copied, but saving the report failed: %@";
+
+/* Connection store errors */
+"读取连接失败：%@" = "Could not load connections: %@";
+"保存连接失败：%@" = "Could not save connection: %@";
+"删除连接失败：%@" = "Could not delete connection: %@";
+
+/* Login item */
+"已启用：登录时自动启动，并按连接的「启动时自动连接」设置挂载。" = "Enabled: launches at login and mounts connections according to each connection's \"Connect at launch\" setting.";
+"未启用：登录后需要手动打开 RemoteDrive。" = "Not enabled: open RemoteDrive manually after logging in.";
+"已在系统中注册，但被「登录项」设置阻止。请在系统设置里允许它。" = "Registered with the system but blocked in Login Items. Allow it in System Settings.";
+"未启用：系统还没登记这个应用。打开开关即可注册；若注册失败，请把 RemoteDrive 放到「应用程序」文件夹。" = "Not enabled: the system has not registered this app yet. Turn the switch on to register it; if that fails, move RemoteDrive to the Applications folder.";
+"状态未知（%lld）。" = "Unknown status (%lld).";
+"设置登录项失败：%@" = "Could not update the login item: %@";
+
+/* Preferences */
+"通用" = "General";
+"新建连接" = "New Connection";
+"高级" = "Advanced";
+"登录时启动 RemoteDrive" = "Launch RemoteDrive at login";
+"登录时启动" = "Launch at login";
+"打开系统设置的「登录项」…" = "Open Login Items in System Settings…";
+"启动时打开主窗口" = "Open the main window at launch";
+"关闭后启动时只显示菜单栏图标；需要窗口时从菜单里打开。" = "When off, launch shows only the menu-bar icon; open the window from the menu when needed.";
+"默认远端路径" = "Default remote path";
+"新建连接时预填的路径，支持 `~/`、`~/子目录` 或绝对路径；非法值在新建连接时回落到 `~/`。" = "Path prefilled for new connections. Supports `~/`, `~/subdir`, or an absolute path; invalid values fall back to `~/` when creating a connection.";
+"默认只读挂载" = "Mount read-only by default";
+"默认启动时自动连接" = "Connect automatically at launch by default";
+"默认断线自动重连" = "Reconnect automatically after a drop by default";
+"保活间隔：%lld 秒" = "Keep-alive interval: %lld s";
+"ssh 每隔这个时间确认连接还活着；越小越容易发现断线，也越费流量。" = "ssh checks that the connection is alive at this interval; shorter intervals detect drops sooner but use more traffic.";
+"打开日志文件夹" = "Open Logs Folder";
+"打开运行状态文件夹" = "Open Run State Folder";
+"恢复默认设置" = "Restore Defaults";
+"只重置这里的偏好设置，不会改动已有连接。" = "Only resets the settings on this page; existing connections are not changed.";
+"恢复默认设置？" = "Restore default settings?";
+"取消" = "Cancel";
+"恢复" = "Restore";
+"新建连接的默认值和启动行为会回到初始状态。" = "New-connection defaults and launch behavior return to their initial values.";
+
+/* Menu bar and main window */
+"RemoteDrive 设置" = "RemoteDrive Settings";
+"显示 RemoteDrive 窗口" = "Show RemoteDrive Window";
+"还没有连接" = "No connections yet";
+"在 Finder 中打开 RemoteDrive" = "Open RemoteDrive in Finder";
+"全部连接" = "Connect All";
+"全部断开" = "Disconnect All";
+"设置…" = "Settings…";
+"复制诊断信息" = "Copy Diagnostics";
+"退出 RemoteDrive" = "Quit RemoteDrive";
+"出错了" = "Something Went Wrong";
+"好" = "OK";
+"连接" = "Connect";
+"断开" = "Disconnect";
+"在 Finder 中显示" = "Show in Finder";
+"复制路径" = "Copy Path";
+"编辑…" = "Edit…";
+"删除" = "Delete";
+"添加连接" = "Add Connection";
+"在 Finder 中打开" = "Open in Finder";
+"设置" = "Settings";
+"%lld 个连接，%lld 个已连接 · %@" = "%lld connections, %lld connected · %@";
+"只读" = "Read-only";
+"取消连接" = "Cancel Connection";
+
+/* Setup */
+"RemoteDrive 需要准备环境" = "RemoteDrive Needs Setup";
+"无内核扩展的 FUSE 实现，安装到 /Library/Application Support/fuse-t" = "Kernel-extension-free FUSE implementation, installed to /Library/Application Support/fuse-t";
+"FUSE-T 附带的 sshfs，应位于 /usr/local/bin/sshfs" = "sshfs bundled with FUSE-T; should be at /usr/local/bin/sshfs";
+"RemoteDrive 磁盘映像" = "RemoteDrive Disk Image";
+"APFS sparsebundle，挂载后出现在 Finder 的「位置」中" = "APFS sparsebundle; appears in Finder's Locations after mounting";
+"安装 FUSE-T 后回到这里点「重新检测」。安装过程需要管理员密码，RemoteDrive 不会代你执行。" = "After installing FUSE-T, come back and click Check Again. Installation requires an administrator password; RemoteDrive will not do it for you.";
+"打开 FUSE-T 下载页" = "Open FUSE-T Download Page";
+"重新检测" = "Check Again";
+"打开 RemoteDrive" = "Open RemoteDrive";
+
+/* Sheets */
+"确认 %@ 的主机密钥" = "Confirm the host key for %@";
+"请与服务器管理员核对指纹。指纹不符可能意味着中间人攻击。" = "Verify the fingerprint with the server administrator. A mismatch may indicate a man-in-the-middle attack.";
+"信任并连接" = "Trust and Connect";
+"%@ 需要凭据" = "%@ requires credentials";
+"密码" = "Password";
+"保存到钥匙串" = "Save to Keychain";
+"确定" = "OK";
+
+/* Connection editor */
+"编辑连接" = "Edit Connection";
+"名称" = "Name";
+"例如 server-a" = "e.g. server-a";
+"连接方式" = "Connection Method";
+"手动填写" = "Enter manually";
+"使用 ~/.ssh/config" = "Use ~/.ssh/config";
+"SSH 主机" = "SSH Host";
+"~/.ssh/config 里的 Host 名，例如 dev" = "Host name from ~/.ssh/config, e.g. dev";
+"选择…" = "Choose…";
+"~/.ssh/config 里没有具体主机" = "No concrete hosts in ~/.ssh/config";
+"→ %@" = "→ %@";
+"<主机名>" = "<hostname>";
+"主机、端口、用户名、密钥和跳板机都取自 ~/.ssh/config。主机密钥由 ssh 用 ~/.ssh/known_hosts 校验：首次连接请先在终端运行 ssh %@ 确认。" = "Host, port, user, key, and jump hosts come from ~/.ssh/config. ssh verifies the host key with ~/.ssh/known_hosts; before the first connection, run ssh %@ in a terminal to confirm it.";
+"主机" = "Host";
+"端口" = "Port";
+"用户名" = "Username";
+"远端路径" = "Remote Path";
+"~/ 或 /home/me" = "~/ or /home/me";
+"认证方式" = "Authentication";
+"私钥文件" = "Private Key File";
+"私钥路径" = "Private Key Path";
+"私钥口令（可选）" = "Key Passphrase (optional)";
+"只读挂载" = "Mount Read-Only";
+"启动时自动连接" = "Connect at Launch";
+"添加" = "Add";
+"保存" = "Save";
+"端口必须是数字" = "Port must be a number";
+
+/* Finder eject dissenter */
+"RemoteDrive 还有 %lld 个连接，正在自动断开；请几秒后再次弹出。" = "RemoteDrive still has %lld connections and is disconnecting them automatically; try ejecting again in a few seconds.";

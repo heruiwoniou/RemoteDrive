@@ -21,6 +21,14 @@ public enum ConnectionName {
         })
 
         value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Runtime paths (ControlPath, run state, log names) must not contain
+        // whitespace: OpenSSH's `-o Option=value` parser and FUSE-T's option
+        // parser both break on it.
+        value = value.replacingOccurrences(
+            of: "\\s+",
+            with: "-",
+            options: .regularExpression
+        )
         value = value.trimmingCharacters(in: CharacterSet(charactersIn: "."))
 
         if value.count > maxLength {
@@ -61,5 +69,6 @@ public enum ConnectionName {
             && name != ".."
             && !name.contains("/")
             && !name.contains(":")
+            && !name.contains(where: \.isWhitespace)
     }
 }

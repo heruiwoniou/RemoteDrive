@@ -52,18 +52,23 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Remote path defaults to `~/`, supports `~` and `~/…` (expanded to the remote `$HOME` before mounting) | Implemented (see §5.11) |
 | Host key confirmation sheet (fingerprint list, reject on change) | Implemented |
 | Password/passphrase prompt sheet + saving (keychain or 0600 file, see §5.7) | Implemented |
-| First-launch environment check (FUSE-T / sshfs / sparsebundle) + re-check | Implemented |
+| First-launch environment check (FUSE-T / sshfs / sparsebundle) + re-check | Implemented; when attaching fails because another volume already uses the name "RemoteDrive", the setup page shows the reason (`SetupStatus.volumeIssue`) instead of a bare "not ready" row |
 | Attach sparsebundle at launch, auto-connect autoConnect connections | Implemented |
 | On quit (menu, SIGTERM, force quit) unmount all + detach volume | Implemented: app quits in about 0.5 s (two connections each waiting for sshfs/helper to finish); cleanup is handed to the standalone helper (see §5.6) |
 | Clean up stale mounts/state after a crash and restart | Implemented (`StaleStateReconciler`, same code path as CLI `cleanup` and `remotedrive-unmount`); when a connection encounters a stale mount it automatically performs targeted cleanup and reconnects; if `umount` is refused it falls back to DiskArbitration (see §5.12) |
 | Quitting while a mount is in progress (e.g. the password sheet has not been filled in) | Implemented: cancels and cleans up, quits in about 100 ms |
 | Immediate restart after quit | Implemented: old connections are cleaned up, and the new instance's mounts are protected and retried automatically |
-| Unit tests (swift-testing) | Implemented, 68 tests (`swift test`) |
+| Unit tests (swift-testing) | Implemented, 82 tests (`swift test`) |
 | Login item (SMAppService) | Implemented: the "登录时启动" ("Launch at login") switch on the "通用" ("General") page of preferences, `register`/`unregister`, status copy, and `requiresApproval` guidance (see §5.9) |
 | Preferences window | Implemented: standalone "RemoteDrive 设置" ("RemoteDrive Settings") window (menu "设置…" ("Settings…") / ⌘, plus the gear button in the main window), with three tabs: "通用" (General, login item and open main window at launch), "新建连接" (New Connection, default remote path, read-only, auto-connect, reconnect on disconnect, keep-alive interval), and "高级" (Advanced, open logs/run state directories, restore defaults). Values are written to `UserDefaults` immediately (`pref.*`), and the new-connection editor pre-fills from them (see §5.13) |
 | Launch behavior | Implemented: when `pref.openMainWindowOnLaunch` is off, launch leaves only the menu-bar icon; launching the app again via `open`/Finder calls `applicationShouldHandleReopen` to open the main window |
 | Disconnect/wake supervisor | Implemented: watches sshfs exit and reports the cause (with the last line of the sshfs log); `NWPathMonitor` + wake notification trigger recovery; 30-second health check (two consecutive checks of sshfs alive + `ssh -O check`); exponential backoff reconnect at 2/4/8/16/32/60 seconds, at most 6 attempts; manual disconnect does not reconnect (see §5.14) |
 | Finder Eject coordination | Implemented (MVP+): the app registers DiskArbitration unmount/eject approvals; when there are still sub-mounts inside the volume it refuses with a Chinese dissenter (Finder shows the reason), and at the same time automatically runs "全部断开" ("Disconnect All"), so the user's next eject succeeds; the volume path comes from the DA description, and the sub-mount count reads only the mount table (see §5.15) |
+| Copy Diagnostics | Implemented: "复制诊断信息" ("Copy Diagnostics") in the main-window footer and the menu-bar menu builds a plain-text report (app/macOS/FUSE-T/sshfs versions, mount table, connection metadata, last 120 lines of each log), redacts credential-looking values, copies it to the pasteboard, and saves it under `~/Library/Logs/RemoteDrive/diagnostics-<timestamp>.txt` (0600); `unmount.log` rotates at 256 KB keeping two archives (see §5.16) |
+| Connection-name rules | Implemented: `/`, `:`, `,`, `\` and whitespace runs become `-`; NFC normalization, 64-character truncation, case-insensitive collision suffix `(2)`, `(3)`…; runtime paths never contain whitespace (see §5.16) |
+| Localization | Implemented (MVP): English and Simplified Chinese UI selected by the system language; `Resources/{en,zh-Hans}.lproj/Localizable.strings` are copied into `Contents/Resources` by `Scripts/build-app.sh`; menu, main window, setup, sheets, connection editor, preferences, status labels, alerts, and the Finder eject dissenter are translated. Low-level mount-layer error descriptions remain Chinese (see §5.17 and §6) |
+| Cancel an in-progress connection | Implemented: while a row is connecting, its play button becomes "取消连接" ("Cancel Connection") (the menu item also disconnects); the cancel reuses the disconnect path, drops the in-flight engine, and `MountEngine` stops at the next stage boundary (see §5.18) |
+| Mount-point inspection | Implemented: `MountPointProbe` uses a bounded `rmdir(2)` probe instead of `readdir`, so a dead FUSE-T dentry that vanished from `getmntinfo` can no longer block a mount forever; an empty stale directory is removed and recreated (see §5.18) |
 
 ## 4. Verification Record
 
@@ -72,7 +77,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Scenario | Result |
 |---|---|
 | Launch | attaches the volume and auto-mounts autoConnect connections (key auth) |
-| Quit (SIGTERM, 8 rounds total) | app quits in 138–161 ms; helper unmounts sub-mounts, clears the run directory, and detaches the volume within 1–2 s |
+| Quit (SIGTERM, 8 rounds total) | app quits in 138–161 ms; helper unmounts sub-mounts, clears the run directory, and detaches the volume within 1–2 s (on a few rounds the kernel kept a dead FUSE-T mount busy and the helper needed ~60–120 s; `Scripts/vm-quit-test.sh` waits up to 160 s, below the helper's 180 s watchdog) |
 | Quit while mounting (password prompt unfilled, 5 rounds total) | app quits in 89–100 ms; askpass helper fails immediately, master is swept, no leftovers |
 | Immediate restart after quit (3 rounds total) | old connections are cleaned up by the helper, the new instance remounts successfully, and the volume is not detached |
 | Restart 0.5 seconds after quit (mount race) | old helper log shows `newer instance <pid> appeared: aborting teardown` / `aborted=newer-instance`, does not detach; the new instance waits for the old helper to exit before mounting; the sshfs parent processes of both sub-mounts are the new instance, and `ls` works on both sides |
@@ -80,7 +85,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Delete connection (context menu) | menu item "删除" ("Delete") takes effect; removed from both the list and `connections.json` |
 | Finder browsing | `/Volumes/RemoteDrive` opens in Finder; the subdirectory `loopback` is browsable (1 item) |
 | CLI regression | `Scripts/vm-phase1-test.sh` passes all 35 tests |
-| Unit tests | `swift test` passes all 68 tests (available after accepting the Xcode 27.2 license) |
+| Unit tests | `swift test` passes all 82 tests (available after accepting the Xcode 27.2 license) |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
@@ -103,6 +108,12 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Eject volume (no connections) | after the sub-mounts are cleared, `diskutil unmount` succeeds again; `diskutil eject` can also eject the entire sparsebundle disk (`Disk /Volumes/RemoteDrive ejected`), and the app no longer reports errors |
 | Reconnect after eject | after the volume is ejected/unmounted, choose "全部连接" ("Connect All") from the menu: the app re-attaches the sparsebundle and mounts both connections, and `ls` works; concurrent attach no longer produces `no mountable file systems` (the serialization fix in §5.15) |
 | Eject coordination + quit | running `Scripts/vm-quit-test.sh 3` with the coordinator still passes fully: the helper's detach is not blocked by approval, the app quits in ~0.5–4.6 s, and sub-mounts/volume/run directory/processes are all cleaned up |
+| Copy Diagnostics | click "复制诊断信息" in the main window: the alert reads "诊断信息已复制，并保存到 …/diagnostics-20261128-075622.txt"; the file is 35,832 bytes with mode 0600 and contains the version header, the 19-entry mount table, three connections (including a read-only ssh-config alias), and the master-log tails; `grep` finds no `secret`/`token`/`PRIVATE KEY`, and the surviving `publickey,password,keyboard-interactive` strings are ssh's authentication-method list, not credentials |
+| Read-only enforcement | with home.host mounted read-only, `ls /Volumes/RemoteDrive/home.host` works, `touch` fails with `Read-only file system` and the file is absent; loopback (read-write) creates and deletes `rd-rw-probe`; the FUSE-T helper command line is `--volname home.host -r --dontbrowse=true …` |
+| Localization (English) | `defaults write com.remotedrive.app AppleLanguages -array en` + relaunch: the AX tree shows "Add Connection", "Open in Finder", "Disconnect All", "Connect All", "Copy Diagnostics", "Settings", statuses "Not connected"/"Preparing disk image…"/"Connected"/"Read-only"; preferences tabs show "General"/"New Connection"/"Advanced"; the connection editor shows "Name"/"Connection Method"/"Host"/"Port"/"Username"/"Remote Path"/"Authentication"/"Mount Read-Only"/"Connect at Launch"/"Cancel"/"Add"; Copy Diagnostics alerts "Diagnostics copied and saved to …"; the setup summary line is English |
+| Localization (Chinese) | `AppleLanguages -array zh-Hans` + relaunch: the same tree shows "添加连接"/"在 Finder 中打开"/"全部断开"/"全部连接"/"复制诊断信息"/"设置", so the Chinese table is selected for a Chinese system and the English one for an English system |
+| Cancel an in-progress connection | start `slowtest` (an ssh-config alias pointing at an unreachable host): the row shows "Cancelling…"/"Connecting…" and its button becomes "Cancel Connection"; clicking it returns `AXPress succeeded`, the row returns to "Not connected", `pgrep` finds no ssh/sshfs for that host, and no `slowtest.*` run state or mount point is left; loopback and home.host stay mounted |
+| Dead mount-point probe | after rapid quit/relaunch rounds, loopback stayed at "Preparing disk image…" forever: a thread sample showed `MountEngine.mount → FileManager.contentsOfDirectory → open` blocked in the kernel even though `mount` no longer listed the path. `rmdir` on the same directory returned 0 immediately and removed it. After switching the check to `MountPointProbe` (bounded `rmdir`, recreate), the next launch mounted both autoConnect connections again; `swift test` covers empty/missing/non-empty/file/.DS_Store cases |
 
 Parts not yet automated: the menu-bar status item menu (still has no name in AX, see §5.4), visual
 confirmation of the Finder "位置" ("Locations") sidebar (the macOS 26 Finder window AX tree no longer
@@ -565,6 +576,132 @@ Pitfalls encountered:
   the volume is still marked busy by the kernel during that time. Click once more; this is also why the
   dissenter tells the user to "try again in a few seconds".
 
+### 5.16 Diagnostics bundle, log rotation, and connection-name rules
+
+**Problem**: a useful bug report needs versions, the mount table, and recent logs, but logs can contain
+credentials (askpass tokens, `ssh://user:password@host` URLs), `unmount.log` grows forever, and names
+with internal whitespace break `OpenSSH -o Option=value` and FUSE-T option parsing.
+
+**Solution**:
+
+- `Diagnostics.makeReport` (RemoteDriveCore) produces plain text: app/macOS/arch, FUSE-T package
+  version, `sshfs --version`, the mount table from `MountTable.entries()` (never a stat), connection
+  metadata (destination, remote path, flags, auth kind — never secrets), and the tail of each
+  per-connection sshfs/master log plus `unmount.log` (last 64 KB / 120 lines, read with `FileHandle`).
+- Every report is passed through `Diagnostics.redact`: `<key>=value` / `<key>: value` is replaced with
+  `<redacted>` for `passphrase`, `passwd`/`passphrase`, `secret`, and `token`, and
+  `ssh://user:password@` loses the password. The patterns are deliberately narrow so ordinary prose
+  survives. `publickey,password,keyboard-interactive` in ssh debug output is **not** a
+  `key=value` pair and stays; that is an auth-method list, not a credential.
+- "复制诊断信息" ("Copy Diagnostics") lives in the main-window footer and the menu-bar menu. It builds the
+  report with `Task.detached` (it runs `pkgutil`/`sshfs --version`), copies it to `NSPasteboard`, and
+  writes `~/Library/Logs/RemoteDrive/diagnostics-<yyyyMMdd-HHmmss>.txt` (0600 inside a 0700 directory).
+  The result is shown through the normal alert, so the user sees the saved path.
+- `LogRotation.rotateIfNeeded` is called by `HelperLog.write`: above 256 KB, `unmount.log` becomes
+  `unmount.log.1`, older archives shift, and at most two are kept. Without this the append-only file
+  grows for the lifetime of the installation.
+- `ConnectionName.sanitize` now replaces runs of whitespace with `-` after trimming (previously only
+  leading/trailing whitespace was removed), precomposes to NFC, and `isSafe` rejects any remaining
+  whitespace. This keeps ControlPath/run-state/log names safe for `-o` option parsing. Tests cover
+  spaces, Chinese/emoji names, decomposed accents (`cafe\u{301}` → `café`), and the 64-character limit.
+- Volume-name conflicts are surfaced instead of hidden: `checkSetup` stores the
+  `SparsebundleError.volumeNameConflict` description in `SetupStatus.volumeIssue`, and `SetupView`
+  shows it in red. Without it, attaching lands on "RemoteDrive 1" and every connection silently points
+  at a volume the user cannot see.
+
+**Pitfall**: the redaction keys are built from Unicode escapes in the source. A plain CJK literal in a
+Swift regex is easy to mangle with an editor that normalizes text, and a missing alternative fails
+open (the secret is printed). Keep the tests (`DiagnosticsTests.redactsCredentialLookingValues`) next to
+the pattern.
+
+### 5.17 Localization: only SwiftUI literals are automatic
+
+**Problem**: the UI was hard-coded Chinese. English support should follow the system language without
+maintaining a parallel string catalog in code, and it must not break the Chinese UI.
+
+**Solution**:
+
+- The `.strings` keys are the Chinese source strings. `Resources/en.lproj/Localizable.strings` maps
+  them to English; `Resources/zh-Hans.lproj/Localizable.strings` maps each key to itself. SwiftUI
+  resolves `Text("…")`, `Button("…")`, `TextField` labels/prompts, toggle titles, and window titles
+  against `Bundle.main` with no call-site changes.
+- `Scripts/build-app.sh` copies `Resources/*.lproj` into `Contents/Resources`; `Info.plist` declares
+  `CFBundleDevelopmentRegion=en` and `CFBundleLocalizations=[en, zh-Hans]`. SwiftPM itself is not used
+  for these resources, because SwiftUI would then need an explicit bundle on every call.
+- Anything that reaches the UI as a `String` (connection status labels, alerts, the summary line,
+  login-item and eject messages) is **not** localized automatically. Those call `localized(key, args…)`
+  (RemoteDriveCore), which uses `NSLocalizedString` in `Bundle.main` and `String(format:)`.
+- `localized(key)` with no arguments returns the lookup unchanged, so a literal `%` in a translation is
+  not treated as a format specifier. Interpolated keys must use `%@`/`%lld` and match the argument types
+  (`Int` → `%lld`).
+
+**Pitfalls**:
+
+- `Text(isNew ? "新建连接" : "编辑连接")` and `Button(isNew ? "添加" : "保存")` infer `String`, so they
+  bypass localization; wrap them in `LocalizedStringKey(...)`. The same applies to a computed summary
+  string — use `localized`, not `Text(summary)`.
+- A missing key fails open to Chinese, which is readable but means an English user sees a stray Chinese
+  label. After adding UI text, add the key to `Resources/en.lproj/Localizable.strings` (and regenerate
+  the zh table).
+- Forcing a language for testing uses the per-app preference:
+  `defaults write com.remotedrive.app AppleLanguages -array en` (or `zh-Hans`) and relaunch. The VM's
+  system preference is `en-CN`, so deleting the override yields English.
+- Mount-layer errors (`SparsebundleError`, `SSHFSSessionError`, sshfs output) still carry Chinese
+  `description` strings; they are shown verbatim in the fail row/alert. See §6.
+
+### 5.18 A dead FUSE-T mount can vanish from `getmntinfo` and still block `readdir`
+
+**Problem**: after rapid quit/relaunch rounds, loopback stayed at "准备磁盘映像…" ("Preparing disk
+image…") for minutes while home.host mounted normally. A `sample` of the app showed the mount thread
+blocked in:
+
+```
+MountEngine.mount → FileManager.contentsOfDirectory(atPath:)
+  → _URLEnumeratorGetNextURL → open   (stuck in the kernel)
+```
+
+`mount` no longer listed `/Volumes/RemoteDrive/loopback`, so `MountTable.isMounted` was false; the
+FUSE-T kernel state still routed lookups for that directory to a dead filesystem, and the first
+`open` blocked forever. This is exactly the project's "never stat/readdir a mount point" rule, but the
+check had slipped through because it ran **after** the `getmntinfo` check and assumed that was enough.
+
+**Solution**: `MountPointProbe.inspect(path)` (RemoteDriveCore):
+
+- returns `.blocked` immediately when `MountTable.isMounted(path)` is true;
+- otherwise runs `rmdir(2)` on a background queue with a 3-second bound. `rmdir` does not take the
+  dead lookup path; on the stuck directory it returned `0` at once, which both proved it was empty and
+  removed the dead dentry;
+- `ENOENT` → `.ready`; `ENOTEMPTY` → try removing `.DS_Store`/`.fseventsd` and retry once, then
+  `.nonEmpty`; any other error or a timeout → `.blocked`;
+- only one probe per path may be in flight (a timed-out kernel call cannot be cancelled, so a retry
+  must not pile up worker threads).
+
+`MountEngine` now probes **after** `ensureAttached()` (the parent volume must exist) and maps
+`.blocked` to `.staleMount`, which triggers the existing automatic recovery, and `.nonEmpty` to
+`mountPointNotEmpty`. `SSHFSSession.prepareMountPoint` uses the same probe, then creates the directory
+with `mkdir(..., 0700)`; a blocked probe there is `mountPointBlocked`.
+
+**Pitfalls**:
+
+- Do not reintroduce `FileManager.fileExists` / `contentsOfDirectory` for this check. `rmdir` is the
+  only operation that both tests emptiness and clears the dead dentry without blocking.
+- The probe must run after the volume is attached. Before that, `/Volumes/RemoteDrive` does not exist;
+  `rmdir` would return `ENOENT` (`.ready`) and an early `mkdir` would fail on the missing parent.
+- A `.blocked` result does not always mean "mounted": it also covers `EBUSY`, `ENOTDIR`, permission
+  errors, and a timed-out probe. The app treats it as a stale mount and retries with backoff.
+- This bug also explains the previously flaky quit-test rounds: one connection was silently stuck at
+  the first stage while the test counted submounts.
+
+### 5.19 Cancelling an in-progress connection
+
+`MountEngine` already had a `cancelled` flag checked at every stage boundary, and `AppModel.disconnect`
+already dropped the engine and called `unmount()` (which sets the flag and stops askpass/master/sshfs).
+The missing piece was the UI: the row button was disabled while `.connecting`. It now shows
+"取消连接" ("Cancel Connection") for a busy row and calls the same `disconnect` path; the menu item
+disconnects a busy connection too. The in-flight `mount` then throws `.cancelled`, but its completion
+handler ignores the error because the engine was already removed (`engines[id] === engine` fails), so
+the row stays at "未连接" ("Not connected") with no error alert.
+
 ## 6. Known Gaps
 
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual
@@ -587,6 +724,9 @@ Pitfalls encountered:
   checks run every 30 seconds, and the master needs two consecutive ticks to rebuild, so in the worst
   case the mount stays stuck for about a minute first; during that time accessing the dead mount may
   still block (FUSE-T behavior; the app cannot avoid it).
+- **Localization coverage**: UI chrome, statuses, alerts, preferences, and the editor follow the system
+  language; low-level mount/session error details are still Chinese, and the menu-bar *menu* itself was
+  not re-verified in AX (the status item still has no name, see §5.4).
 - **Finder Eject**: ejecting the parent volume is now handled by the DiskArbitration approval (§5.15):
   when there are connections it prompts and disconnects automatically, and the second eject succeeds.
   Ejecting a sub-mount by itself still fails (sub-mounts are not intercepted); use the app to

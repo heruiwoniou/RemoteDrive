@@ -107,11 +107,7 @@ enum HelperLog {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        if let attributes = try? fm.attributesOfItem(atPath: url.path),
-           let size = attributes[.size] as? Int,
-           size > 256 * 1024 {
-            try? fm.removeItem(at: url)
-        }
+        LogRotation.rotateIfNeeded(url)
         if let handle = try? FileHandle(forWritingTo: url) {
             handle.seekToEndOfFile()
             handle.write(Data(line.utf8))

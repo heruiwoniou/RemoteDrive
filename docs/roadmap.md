@@ -113,7 +113,7 @@ Scripts/
 - [x] `StaleStateReconciler` cleans up leftover mounts and state after a crash
 - [x] Automatic leftover-mount cleanup: when a connection hits `staleMount`, clean up that mount point
   precisely and then reconnect; fall back to DiskArbitration when `umount` is refused (phase-2 §5.12)
-- [x] XCTest / swift-testing (`swift test`, 68 tests)
+- [x] XCTest / swift-testing (`swift test`, 82 tests)
 - [x] Login item (`SMAppService`, the toggle on the preferences 「通用」 (General) page)
 - [x] `~/.ssh/config` host-alias connections (GUI editor + `remotedrivectl --ssh-config` / `ssh-hosts`)
 - [x] Preferences window (General / New Connection / Advanced pages, including opening the main window at launch)
@@ -150,20 +150,32 @@ Scripts/
 - Concurrent mount/unmount of multiple connections; serialized sparsebundle detach: **Completed** (attach/detach is
   serialized inside `SparsebundleManager` with a recursive lock; the `no mountable file systems` failure on
   concurrent attach is fixed, see phase-2 §5.15).
-- Volume-name collision detection with a user prompt.
-- Mount-point-not-empty detection; rename rules; Unicode/space/long-name tests.
+- Volume-name collision detection with a user prompt: **Completed** (phase-2 §5.16; `SetupStatus.volumeIssue`
+  shows the conflicting volume on the setup page instead of silently attaching as "RemoteDrive 1").
+- Mount-point-not-empty detection; rename rules; Unicode/space/long-name tests: **Completed** (non-empty mount
+  points are refused by `MountEngine`/`SSHFSSession`; rename/collision rules live in `ConnectionName`; unit tests
+  cover spaces, CJK/emoji, NFC normalization, and the 64-character limit).
 - Eject coordination: **Completed (MVP+)** (phase-2 §5.15)
   - MVP: menu Disconnect All + error prompt;
   - Advanced: DiskArbitration approval + a Chinese dissenter; when sub-mounts exist it automatically disconnects
     all connections, so the user's next eject succeeds (`DADiskUnmount` is still used to clean up a failed
     `umount`, see phase-2 §5.12).
-- Diagnostics:
-  - `os.Logger` + file-log rotation
-  - Copy Diagnostics (version, FUSE-T version, mount table, recent logs, redacted)
-  - Error recovery suggestions
-- Read-only connections; verify `-o ro` (if FUSE-T supports it).
-- Localization (Chinese/English).
-- UI polish: menu-bar status, progress, cancel, error recovery.
+- Diagnostics: **Completed (MVP+)** (phase-2 §5.16)
+  - `os.Logger` (supervisor) + size-based rotation for `unmount.log` (256 KB, two archives)
+  - Copy Diagnostics (version, FUSE-T version, mount table, recent logs, redacted; pasteboard + 0600 file)
+  - Error recovery suggestions: partial (the setup page names volume-name conflicts, and connection failures
+    include the last sshfs log line)
+- Read-only connections; verify `-o ro`: **Completed** (verified on the VM: the mount lists, `touch` fails with
+  `Read-only file system`, and the helper command line contains `-r`; see phase-2 §4).
+- Localization (Chinese/English): **Completed (MVP)** (phase-2 §5.17): system-language selection, English and
+  Simplified Chinese string tables, localized statuses/alerts/preferences/editor and the Finder dissenter.
+  Low-level mount-layer error details remain Chinese.
+- Mount-point probing without readdir: **Completed** (phase-2 §5.18): a dead FUSE-T dentry that has left
+  `getmntinfo` used to block `contentsOfDirectory` forever and strand one autoConnect connection at
+  "Preparing disk image…"; `MountPointProbe` uses a bounded `rmdir` probe and recreates the directory.
+- UI polish: menu-bar status, progress, cancel, error recovery: **Completed (MVP)** — status symbols and
+  per-stage progress were already present; a busy row now offers "取消连接" ("Cancel Connection") (§5.19),
+  and the setup page names volume conflicts while connection failures include the sshfs log tail.
 
 **Acceptance criteria**:
 

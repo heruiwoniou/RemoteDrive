@@ -148,19 +148,23 @@ public final class MountEngine {
         }
 
         let mountPoint = RemoteDrivePaths.mountPoint(for: name).path
-        // Check the mount table first: touching a stale FUSE mount with the
-        // filesystem APIs blocks forever.
-        if MountTable.isMounted(mountPoint) {
-            throw MountEngineError.staleMount(mountPoint)
-        }
-        if let contents = try? FileManager.default.contentsOfDirectory(atPath: mountPoint),
-           !contents.isEmpty {
-            throw MountEngineError.mountPointNotEmpty(mountPoint)
-        }
 
         if ensureVolume {
             progress?(.volume)
             try SparsebundleManager().ensureAttached()
+        }
+
+        // Inspect the mount point *after* the parent volume exists, and never
+        // with readdir: a dead FUSE-T dentry that is no longer in getmntinfo
+        // still blocks the first open() forever. `MountPointProbe` uses a
+        // bounded rmdir probe and also clears an empty stale directory.
+        switch MountPointProbe.inspect(mountPoint) {
+        case .ready:
+            break
+        case .nonEmpty:
+            throw MountEngineError.mountPointNotEmpty(mountPoint)
+        case .blocked:
+            throw MountEngineError.staleMount(mountPoint)
         }
 
         progress?(.hostKey)

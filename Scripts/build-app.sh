@@ -28,6 +28,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/RemoteDrive"
 cp "$ASKPASS" "$APP/Contents/MacOS/remotedrive-askpass"
 cp "$UNMOUNT" "$APP/Contents/MacOS/remotedrive-unmount"
+# Localized UI strings. SwiftUI resolves Text/Button literals against
+# Bundle.main, so the .lproj folders must live in Contents/Resources.
+cp -R "$ROOT/Resources/"*.lproj "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -35,7 +38,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>RemoteDrive</string>
     <key>CFBundleIdentifier</key>

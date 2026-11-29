@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 
@@ -62,6 +63,7 @@ public enum SSHFSSessionError: Error, CustomStringConvertible {
     case sshfsMissing(String)
     case mountPointNotDirectory(String)
     case mountPointNotEmpty(String)
+    case mountPointBlocked(String)
     case launchFailed(String)
     case invalidRuntimePath(String)
     case exitedBeforeMount(status: Int32, output: String)
@@ -75,6 +77,8 @@ public enum SSHFSSessionError: Error, CustomStringConvertible {
             return "挂载点不是目录: \(path)"
         case .mountPointNotEmpty(let path):
             return "挂载点非空，拒绝覆盖: \(path)"
+        case .mountPointBlocked(let path):
+            return "挂载点无法访问（可能是残留的内核态 FUSE 挂载）: \(path)。请重试；若持续出现，运行 remotedrive-unmount --all。"
         case .launchFailed(let detail):
             return "启动 sshfs 失败: \(detail)"
         case .invalidRuntimePath(let path):
@@ -284,25 +288,17 @@ public final class SSHFSSession {
     }
 
     private func prepareMountPoint() throws {
-        let fm = FileManager.default
-        var isDirectory: ObjCBool = false
-        if fm.fileExists(atPath: configuration.mountPoint, isDirectory: &isDirectory) {
-            guard isDirectory.boolValue else {
-                throw SSHFSSessionError.mountPointNotDirectory(configuration.mountPoint)
+        // Never readdir here: see MountPointProbe. `ready` means the directory
+        // is absent or was an empty stale one that the probe removed.
+        switch MountPointProbe.inspect(configuration.mountPoint) {
+        case .ready:
+            if mkdir(configuration.mountPoint, 0o700) != 0, errno != EEXIST {
+                throw SSHFSSessionError.mountPointBlocked(configuration.mountPoint)
             }
-            let contents = try fm.contentsOfDirectory(atPath: configuration.mountPoint)
-            let meaningful = contents.filter {
-                $0 != ".DS_Store" && $0 != ".fseventsd"
-            }
-            guard meaningful.isEmpty else {
-                throw SSHFSSessionError.mountPointNotEmpty(configuration.mountPoint)
-            }
-        } else {
-            try fm.createDirectory(
-                atPath: configuration.mountPoint,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
+        case .nonEmpty:
+            throw SSHFSSessionError.mountPointNotEmpty(configuration.mountPoint)
+        case .blocked:
+            throw SSHFSSessionError.mountPointBlocked(configuration.mountPoint)
         }
     }
 
