@@ -21,6 +21,8 @@ Finder → 位置
 Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂载使用 `nobrowse`，
 不会作为独立卷出现在侧栏。
 
+![RemoteDrive 主窗口](docs/images/main-window.zh-CN.png)
+
 > **状态：开发者预览版（0.3.0-alpha）。** 日常使用已经可用，但构建是 ad-hoc 签名、
 > 尚未公证。参见[已知限制](#已知限制)。
 
@@ -40,6 +42,11 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 - 检查更新：每天查询一次 GitHub Releases（可关闭），菜单里有“检查更新…”，
   发现新版本时打开下载页。
 - 通用二进制，同时支持 Apple 芯片和 Intel。
+
+菜单栏菜单与主窗口功能一致：可分别连接或断开、在 Finder 中打开卷，
+以及进入设置和检查更新。
+
+<img src="docs/images/menu-bar.zh-CN.png" width="306" alt="RemoteDrive 菜单栏菜单">
 
 ## 系统要求
 
