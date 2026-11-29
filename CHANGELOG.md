@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-alpha.5] - 2026-11-29
+
+### Added
+
+- Guide users through the ad-hoc first launch and updates ([#8](https://github.com/heruiwoniou/RemoteDrive/pull/8))
+
 ## [0.3.0-alpha.4] - 2026-11-29
 
 ### Added
