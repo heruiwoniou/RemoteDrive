@@ -8,6 +8,9 @@ pre-release.
 
 1. Update `VERSION` (for example `0.3.0`). `Scripts/build-app.sh` writes it to
    `CFBundleShortVersionString`; `CFBundleVersion` is the git commit count.
+   The CI and release workflows check out the full history (`fetch-depth: 0`),
+   and the package job fails if `CFBundleVersion` is not the commit count; a
+   shallow checkout would produce build 1.
 2. Move the `CHANGELOG.md` entries from `[Unreleased]` into a dated section.
 3. Update the test count in `README.md`, `README.zh-CN.md`, `CLAUDE.md` and
    `docs/maintenance.md` if the suite size changed.

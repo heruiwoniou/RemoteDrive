@@ -30,6 +30,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Build universal app
         run: Scripts/build-app.sh release
       - name: Verify architectures and version
@@ -39,6 +41,10 @@ jobs:
           grep -q x86_64 /tmp/archs
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' \
             build/RemoteDrive.app/Contents/Info.plist)" = "$(head -n1 VERSION)"
+          # CFBundleVersion is the commit count; a shallow checkout would make
+          # it 1 and produce an unidentifiable build.
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' \
+            build/RemoteDrive.app/Contents/Info.plist)" = "$(git rev-list --count HEAD)"
       - name: Build DMG
         run: Scripts/build-dmg.sh
       - name: Verify checksum file
