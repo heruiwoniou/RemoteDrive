@@ -228,8 +228,10 @@ changes with real input.
   titles into the dated CHANGELOG section and skips `type/docs`/`type/internal`.
   Keep `[Unreleased]` empty and write PR titles as user-facing sentences.
 - `Scripts/release.sh` refuses to tag when a PR since the base tag lacks exactly
-  one `type/*` label, when `[Unreleased]` is not empty, or when the tree is not
-  clean/main is not up to date. Do not hand-edit a generated section.
+  one `type/*` label, when `[Unreleased]` is not empty, when the generated
+  section would be empty (`--allow-empty` is only for artifact-only releases),
+  or when the tree is not clean/main is not up to date. Do not hand-edit a
+  generated section.
 
 **Launch order**
 
