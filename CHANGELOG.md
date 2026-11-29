@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-alpha.6] - 2026-11-29
+
+### Fixed
+
+- Quit promptly when macOS asks the app to exit while an alert is open ([#9](https://github.com/heruiwoniou/RemoteDrive/pull/9))
+
 ## [0.3.0-alpha.5] - 2026-11-29
 
 ### Added
