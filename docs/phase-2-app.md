@@ -752,8 +752,9 @@ it is up to date.
   the `v` (`0.3.0-alpha.3`);
 - otherwise it falls back to `VERSION`, which is correct for local builds that are not released.
 
-`UpdateChecker` compares `RemoteDriveVersion`; Diagnostics prints the same value. CI asserts that an
-untagged build has `RemoteDriveVersion == VERSION`, and the release workflow asserts it equals the tag.
+`UpdateChecker` compares `RemoteDriveVersion`; Diagnostics prints the same value. CI derives the
+expected value the same way (a main build of the release commit is already tagged, so asserting
+`VERSION` alone races the tag push), and the release workflow asserts it equals the tag.
 
 **Feed selection**: the checker reads `GET /repos/heruiwoniou/RemoteDrive/releases` and keeps
 non-draft entries. `/releases/latest` cannot be used because GitHub excludes prereleases and every

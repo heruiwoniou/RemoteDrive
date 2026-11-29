@@ -45,10 +45,14 @@ jobs:
           # it 1 and produce an unidentifiable build.
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' \
             build/RemoteDrive.app/Contents/Info.plist)" = "$(git rev-list --count HEAD)"
-          # Branch builds are not tagged, so the update checker falls back to
-          # the marketing version.
+          # A branch build is untagged and falls back to the marketing version,
+          # but the main build of a release commit is already tagged by the
+          # time this job runs, so derive the expected value exactly as
+          # Scripts/build-app.sh does instead of assuming VERSION.
+          expected=$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' || true)
+          expected=${expected:-$(head -n1 VERSION)}
           test "$(/usr/libexec/PlistBuddy -c 'Print RemoteDriveVersion' \
-            build/RemoteDrive.app/Contents/Info.plist)" = "$(head -n1 VERSION)"
+            build/RemoteDrive.app/Contents/Info.plist)" = "$expected"
       - name: Build DMG
         run: Scripts/build-dmg.sh
       - name: Verify checksum file
