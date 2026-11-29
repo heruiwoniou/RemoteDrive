@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.3.0-alpha.1] - 2026-11-29
+
+First public developer preview. Earlier phase work (0.0–0.2) was internal and
+covered by `docs/phase-0-findings.md`, `docs/phase-1-cli.md` and
+`docs/phase-2-app.md`.
+
+### Added
+
+- Menu-bar app that mounts several SSH/SFTP directories under one `RemoteDrive`
+  volume (sparsebundle + sshfs + FUSE-T, sub-mounts hidden with `nobrowse`).
+- Connection editor with key, password and `~/.ssh/config` alias modes; host-key
+  confirmation, read-only connections, auto-connect and reconnection options.
+- Disconnect/wake supervisor with exponential-backoff reconnect.
+- Finder eject coordination through DiskArbitration.
+- Copy Diagnostics: redacted support report on the pasteboard and under
+  `~/Library/Logs/RemoteDrive/`; `unmount.log` rotates at 256 KB.
+- English and Simplified Chinese UI.
+- Universal release build (arm64 + x86_64) and `Scripts/build-dmg.sh`.
+
+### Changed
+
+- Quit only kills sshfs and the FUSE-T helper; the detached
+  `remotedrive-unmount` process finishes cleanup.
+- A busy connection can be cancelled from the connection list.
+- Connection names reject whitespace and are normalized (NFC, 64 characters,
+  collision suffixes).
+
+### Fixed
+
+- A dead FUSE-T mount that disappeared from `getmntinfo` could block `readdir`
+  forever and strand an auto-connect at "Preparing disk image"; a bounded
+  `rmdir` probe now detects and clears it.
+- `isAttached()` treated any volume at `/Volumes/RemoteDrive` as ours; with a
+  foreign disk of the same name, connections were mounted into it and quit
+  cleanup detached the user's disk. Ownership is now verified through
+  `hdiutil info`.
+- Mount-point conflicts, non-empty mount points and volume-name conflicts now
+  produce explicit errors instead of silent misbehavior.

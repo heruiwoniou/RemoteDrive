@@ -7,9 +7,15 @@ A macOS menu-bar app: mount multiple SSH/SFTP remote directories under a single 
 
 ```bash
 swift build && swift test        # Unit tests must all pass (currently 86)
+Scripts/build-app.sh             # Debug app bundle (host architecture)
+Scripts/build-app.sh release     # Universal (arm64 + x86_64) release bundle
+Scripts/build-dmg.sh             # Universal DMG + SHA-256 in build/
 Scripts/install-vm-app.sh        # Install to the test VM (macvm.host)
 Scripts/deploy-vm.sh             # Install the CLI + helpers to the VM's ~/bin
 ```
+
+`VERSION` is the single source for `CFBundleShortVersionString`; `CFBundleVersion` is the git commit
+count. Do not hard-code version numbers in scripts or the plist. Release steps: `docs/release.md`.
 
 Changes that touch mounting/quit cleanup must be run through one "launch → quit → relaunch" round on the VM:
 after quitting there must be no leftover sub-mounts under `/Volumes/RemoteDrive/`, and after relaunching the
@@ -34,6 +40,8 @@ Read-only connections (the helper command line includes `-r`) must be verified s
 ## Conventions
 
 - Code comments, documentation, README, and commit messages are all in English; chatting with the user may be in Chinese.
+- User-facing docs (README, CONTRIBUTING, Code of Conduct, SECURITY) are bilingual: English is canonical,
+  `*.zh-CN.md` is the Chinese translation. Engineering docs under `docs/` stay English-only (see `docs/README.md`).
 - When changing behavior, update the docs at the same time: feature status → `docs/phase-2-app.md` §3/§4,
   new pitfalls → §5.x, invariants/flows → `docs/maintenance.md` §3.
 - Tests use swift-testing (`import Testing`), the deployment target is macOS 13,

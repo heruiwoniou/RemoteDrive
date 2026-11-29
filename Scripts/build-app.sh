@@ -1,22 +1,41 @@
 #!/bin/bash
 # Builds build/RemoteDrive.app from the SwiftPM products.
 #
-# Usage: Scripts/build-app.sh [release]
+# Usage: Scripts/build-app.sh [debug|release]
 #
-# The app is a SwiftPM executable target; this script assembles the bundle
-# (Info.plist, embedded askpass helper) and ad-hoc signs it. A real
-# distribution build needs Developer ID signing + notarization (Phase 4).
+# `release` builds a universal binary (arm64 + x86_64) for distribution and is
+# what Scripts/build-dmg.sh uses. The debug build stays single-architecture so
+# the edit/test loop remains fast.
+#
+# The bundle version comes from the VERSION file (CFBundleShortVersionString)
+# and the git commit count (CFBundleVersion); do not hard-code either here.
+# The app is ad-hoc signed; a public build needs Developer ID signing and
+# notarization (see docs/release.md).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CONFIG=${1:-debug}
 cd "$ROOT"
 
-swift build -c "$CONFIG"
+if [ "$CONFIG" = "release" ]; then
+    ARCH_ARGS=(--arch arm64 --arch x86_64)
+else
+    ARCH_ARGS=()
+fi
 
-BIN="$ROOT/.build/$CONFIG/RemoteDrive"
-ASKPASS="$ROOT/.build/$CONFIG/remotedrive-askpass"
-UNMOUNT="$ROOT/.build/$CONFIG/remotedrive-unmount"
+swift build -c "$CONFIG" ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"}
+BIN_DIR=$(swift build -c "$CONFIG" ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} --show-bin-path)
+
+VERSION=$(head -n 1 "$ROOT/VERSION" | tr -d '[:space:]')
+if [ -z "$VERSION" ]; then
+    echo "VERSION file is empty" >&2
+    exit 1
+fi
+BUILD_NUMBER=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)
+
+BIN="$BIN_DIR/RemoteDrive"
+ASKPASS="$BIN_DIR/remotedrive-askpass"
+UNMOUNT="$BIN_DIR/remotedrive-unmount"
 APP="$ROOT/build/RemoteDrive.app"
 
 test -x "$BIN"
@@ -32,7 +51,7 @@ cp "$UNMOUNT" "$APP/Contents/MacOS/remotedrive-unmount"
 # Bundle.main, so the .lproj folders must live in Contents/Resources.
 cp -R "$ROOT/Resources/"*.lproj "$APP/Contents/Resources/"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -57,9 +76,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
@@ -78,4 +97,4 @@ codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/remotedrive-askp
 codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/remotedrive-unmount"
 codesign --force --sign - --timestamp=none "$APP"
 
-echo "built: $APP"
+echo "built: $APP ($VERSION build $BUILD_NUMBER)"

@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build DMG and publish
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag against VERSION
+        run: |
+          VERSION=$(head -n1 VERSION)
+          case "${GITHUB_REF_NAME#v}" in
+            "$VERSION"*) ;;
+            *)
+              echo "tag ${GITHUB_REF_NAME} does not match VERSION ${VERSION}" >&2
+              exit 1
+              ;;
+          esac
+      - name: Build DMG
+        run: Scripts/build-dmg.sh
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION=$(head -n1 VERSION)
+          DMG="build/RemoteDrive-${VERSION}-universal.dmg"
+          PRERELEASE=""
+          case "$TAG" in
+            *-*) PRERELEASE="--prerelease" ;;
+          esac
+          gh release create "$TAG" "$DMG" "$DMG.sha256" \
+            --title "RemoteDrive $TAG" \
+            --generate-notes \
+            $PRERELEASE
