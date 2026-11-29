@@ -18,6 +18,8 @@
       `docs/maintenance.md` §3 invariants.
 - [ ] New UI strings added to both `Resources/en.lproj` and
       `Resources/zh-Hans.lproj`.
+- [ ] Exactly one `type/*` label is set, and the PR title reads as a
+      user-facing sentence (it becomes the CHANGELOG entry at release time).
 - [ ] Commit messages are in English and contain no `Co-Authored-By` or generator
       signature.
 

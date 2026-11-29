@@ -143,6 +143,8 @@ Scripts/install-vm-app.sh        # install to the test VM (macvm.host)
 Scripts/vm-quit-test.sh 3        # quit-cleanup regression inside the VM
 Scripts/vm-upgrade-test.sh --new-app <bundle>   # upgrade-preservation test in the VM
 Scripts/sign-and-notarize.sh     # Developer ID signing + notarization (needs a certificate)
+Scripts/changelog.sh             # CHANGELOG section from labelled pull requests
+Scripts/release.sh               # prepare/publish a release (see docs/release.md)
 Scripts/uninstall.sh             # uninstall from this Mac (--purge for a full wipe)
 ```
 

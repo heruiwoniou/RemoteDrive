@@ -29,7 +29,7 @@ Requirements:
 ```bash
 git clone git@github.com:heruiwoniou/RemoteDrive.git
 cd RemoteDrive
-swift build && swift test        # 86 tests
+swift build && swift test        # 103 tests
 swift run remotedrivectl doctor
 ```
 
@@ -96,11 +96,16 @@ full list in [CLAUDE.md](CLAUDE.md); the essentials:
 - Keep commits focused; separate refactors from behavior changes.
 - Branch from `main`, push your branch, and open a pull request.
 - Fill in the pull-request template and link the issue it fixes.
+- Add exactly one `type/*` label to the pull request (`feature`, `fix`,
+  `security`, `docs` or `internal`). CI enforces it, and `Scripts/changelog.sh`
+  turns merged PR titles into the release changelog, so write the title as a
+  user-facing sentence.
 - CI must pass (`swift build && swift test`). VM-only checks are listed in the
   template; paste the relevant output in the PR description.
 
 ## Releases
 
-Maintainers follow [docs/release.md](docs/release.md): bump `VERSION`, update
-`CHANGELOG.md`, run the test suite and the VM checklist, build the DMG with
-`Scripts/build-dmg.sh`, tag, and publish a GitHub release.
+Maintainers follow [docs/release.md](docs/release.md): `Scripts/release.sh`
+runs the tests, generates the CHANGELOG from the labelled pull requests,
+commits and tags the release, and can push, wait for the workflow and verify
+the published DMG with `--push`.

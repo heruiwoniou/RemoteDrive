@@ -1,0 +1,26 @@
+name: PR labels
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+jobs:
+  type-label:
+    name: One type/* label
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check labels
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          count=0
+          IFS=',' read -ra names <<< "$LABELS"
+          for name in "${names[@]}"; do
+            case "$name" in
+              type/*) count=$((count + 1)) ;;
+            esac
+          done
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Add exactly one type/* label (feature, fix, security, docs or internal); found: ${LABELS:-none}"
+            exit 1
+          fi

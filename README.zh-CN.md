@@ -128,6 +128,8 @@ Scripts/install-vm-app.sh        # 安装到测试 VM（macvm.host）
 Scripts/vm-quit-test.sh 3        # 在 VM 内跑退出清理回归
 Scripts/vm-upgrade-test.sh --new-app <bundle>   # 在 VM 内跑升级保留测试
 Scripts/sign-and-notarize.sh     # Developer ID 签名与公证（需要证书）
+Scripts/changelog.sh             # 根据带 label 的 PR 生成 CHANGELOG
+Scripts/release.sh               # 准备/发布版本（见 docs/release.md）
 Scripts/uninstall.sh             # 从本机卸载（--purge 彻底删除）
 ```
 

@@ -10,6 +10,8 @@ swift build && swift test        # Unit tests must all pass (currently 103)
 Scripts/build-app.sh             # Debug app bundle (host architecture)
 Scripts/build-app.sh release     # Universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # Universal DMG + SHA-256 in build/
+Scripts/changelog.sh             # CHANGELOG section from merged PRs and type/* labels
+Scripts/release.sh               # Prepare/publish a release (tests, changelog, tag, verify)
 Scripts/sign-and-notarize.sh     # Developer ID signing + notarization (needs a certificate)
 Scripts/uninstall.sh             # Uninstall from this Mac (--purge deletes data too)
 Scripts/install-vm-app.sh        # Install to the test VM (macvm.host)
@@ -45,6 +47,9 @@ Read-only connections (the helper command line includes `-r`) must be verified s
 
 ## Conventions
 
+- Every pull request carries exactly one `type/*` label (`feature`, `fix`, `security`, `docs`, `internal`);
+  `Scripts/changelog.sh` generates the CHANGELOG from merged PR titles grouped by it. Keep `[Unreleased]`
+  empty and write PR titles as user-facing sentences. Release with `Scripts/release.sh` (see `docs/release.md`).
 - Code comments, documentation, README, and commit messages are all in English; chatting with the user may be in Chinese.
 - User-facing docs (README, CONTRIBUTING, Code of Conduct, SECURITY) are bilingual: English is canonical,
   `*.zh-CN.md` is the Chinese translation. Engineering docs under `docs/` stay English-only (see `docs/README.md`).

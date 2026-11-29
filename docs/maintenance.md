@@ -13,6 +13,8 @@ swift test                      # swift-testing unit tests (currently 103)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
+Scripts/changelog.sh            # Generate/check CHANGELOG entries from merged PRs and type/* labels
+Scripts/release.sh              # Prepare and publish a release (see docs/release.md)
 Scripts/sign-and-notarize.sh    # Developer ID signing + notarization (needs a certificate)
 Scripts/uninstall.sh            # Uninstall from this Mac (--purge also deletes data)
 Scripts/install-vm-app.sh       # Build and install to the test VM, ~ /Applications/RemoteDrive.app
@@ -218,6 +220,16 @@ changes with real input.
   auto-announced once; network errors are silent unless the user asked for the check.
 - A malformed or empty feed is an error, not "up to date". `/releases/latest` cannot be used because
   GitHub excludes prereleases.
+
+**Release metadata**
+
+- Every PR carries exactly one `type/*` label (enforced by
+  `.github/workflows/pr-labels.yml`). `Scripts/changelog.sh` turns merged PR
+  titles into the dated CHANGELOG section and skips `type/docs`/`type/internal`.
+  Keep `[Unreleased]` empty and write PR titles as user-facing sentences.
+- `Scripts/release.sh` refuses to tag when a PR since the base tag lacks exactly
+  one `type/*` label, when `[Unreleased]` is not empty, or when the tree is not
+  clean/main is not up to date. Do not hand-edit a generated section.
 
 **Launch order**
 

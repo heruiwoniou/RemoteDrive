@@ -27,7 +27,7 @@
 ```bash
 git clone git@github.com:heruiwoniou/RemoteDrive.git
 cd RemoteDrive
-swift build && swift test        # 86 个测试
+swift build && swift test        # 103 个测试
 swift run remotedrivectl doctor
 ```
 
@@ -87,11 +87,14 @@ swift run remotedrivectl doctor
 - 一个提交只做一件事；重构和行为改动分开。
 - 从 `main` 开分支，推送后创建 pull request。
 - 填写 PR 模板，并关联对应 issue。
+- 为 PR 添加恰好一个 `type/*` label（`feature`、`fix`、`security`、`docs` 或
+  `internal`）。CI 会检查；`Scripts/changelog.sh` 会用合并后的 PR 标题生成
+  CHANGELOG，所以标题要写成面向用户的句子。
 - CI 必须通过（`swift build && swift test`）。只能在 VM 上做的检查写在模板里，
   请把相关输出贴进 PR 描述。
 
 ## 发布
 
-维护者按 [docs/release.md](docs/release.md) 操作：更新 `VERSION`、
-`CHANGELOG.md`，跑测试套件和 VM 清单，用 `Scripts/build-dmg.sh` 构建 DMG，
-打 tag 并发布 GitHub Release。
+维护者按 [docs/release.md](docs/release.md) 操作：`Scripts/release.sh` 会跑测试、
+根据带 label 的 PR 生成 CHANGELOG、提交并打 tag；加 `--push` 还会推送、等待
+workflow 并校验发布出的 DMG。
