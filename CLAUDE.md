@@ -12,6 +12,7 @@ Scripts/build-app.sh release     # Universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # Universal DMG + SHA-256 in build/
 Scripts/changelog.sh             # CHANGELOG section from merged PRs and type/* labels
 Scripts/release.sh               # Prepare/publish a release (tests, changelog, tag, verify)
+Scripts/release-notes.sh         # Prepend the preview preamble to a GitHub release
 Scripts/sign-and-notarize.sh     # Developer ID signing + notarization (needs a certificate)
 Scripts/uninstall.sh             # Uninstall from this Mac (--purge deletes data too)
 Scripts/install-vm-app.sh        # Install to the test VM (macvm.host)

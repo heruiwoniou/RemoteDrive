@@ -224,6 +224,9 @@ done
 gh run watch "$run_id" --exit-status \
     || die "release workflow failed: https://github.com/$(gh repo view --json nameWithOwner -q .nameWithOwner)/actions/runs/$run_id"
 
+step "adding the preview preamble to the release notes"
+Scripts/release-notes.sh "$tag"
+
 step "verifying the published release"
 is_prerelease=$(gh release view "$tag" --json isPrerelease --jq .isPrerelease) \
     || die "release $tag was not created"
