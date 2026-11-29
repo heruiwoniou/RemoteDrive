@@ -69,6 +69,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Localization | Implemented (MVP): English and Simplified Chinese UI selected by the system language; `Resources/{en,zh-Hans}.lproj/Localizable.strings` are copied into `Contents/Resources` by `Scripts/build-app.sh`; menu, main window, setup, sheets, connection editor, preferences, status labels, alerts, and the Finder eject dissenter are translated. Low-level mount-layer error descriptions remain Chinese (see §5.17 and §6) |
 | Cancel an in-progress connection | Implemented: while a row is connecting, its play button becomes "取消连接" ("Cancel Connection") (the menu item also disconnects); the cancel reuses the disconnect path, drops the in-flight engine, and `MountEngine` stops at the next stage boundary (see §5.18) |
 | Mount-point inspection | Implemented: `MountPointProbe` uses a bounded `rmdir(2)` probe instead of `readdir`, so a dead FUSE-T dentry that vanished from `getmntinfo` can no longer block a mount forever; an empty stale directory is removed and recreated (see §5.18) |
+| Packaging and release | Implemented (developer preview): `VERSION` drives `CFBundleShortVersionString`, universal arm64/x86_64 release builds, `Scripts/build-dmg.sh` produces a DMG + SHA-256, and a `v*` tag triggers `.github/workflows/release.yml` (see `docs/release.md`); Developer ID signing and notarization remain Phase 4 work |
 
 ## 4. Verification Record
 

@@ -1,6 +1,13 @@
 # RemoteDrive
 
-RemoteDrive is a macOS menu-bar app: it mounts multiple SSH/SFTP remote directories under a single **RemoteDrive** location in Finder.
+[![CI](https://github.com/heruiwoniou/RemoteDrive/actions/workflows/ci.yml/badge.svg)](https://github.com/heruiwoniou/RemoteDrive/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/heruiwoniou/RemoteDrive?include_prereleases)](https://github.com/heruiwoniou/RemoteDrive/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/macOS-13%2B%20arm64%20%7C%20x86__64-lightgrey)
+
+RemoteDrive is a macOS menu-bar app that mounts several SSH/SFTP remotes under a
+single **RemoteDrive** location in Finder, so you can browse and edit remote
+files with any app instead of switching between terminal `sshfs` commands.
 
 ```text
 Finder → Locations
@@ -10,135 +17,144 @@ Finder → Locations
     └── ...
 ```
 
-Only one volume, `RemoteDrive`, appears in the Finder sidebar; each connection is a subdirectory under it.
+Only one volume appears in Finder; each connection is a subdirectory. The
+sub-mounts use `nobrowse`, so they never show up as separate volumes.
 
-## Current Status
+> **Status: developer preview (0.3.0-alpha).** The app is usable day to day,
+> but builds are ad-hoc signed and not notarized yet. See
+> [Known limitations](#known-limitations).
 
-**Phase 0 is complete**, validated end to end on a macOS 26.6.2 arm64 VM + FUSE-T 1.2.9 + sshfs 1.0.2:
+## Features
 
-- The APFS sparsebundle is named `RemoteDrive` and appears automatically in Finder 「位置」 (Locations) after it is attached.
-- sshfs sub-mounts use `-o nobrowse` and never appear as separate volumes in the Finder sidebar.
-- Finder can browse remote files inside the sub-mounts directly.
-- SIGTERM unmount, parent-volume detach, and reconnect after disconnect were all verified.
-- Key pitfall: FUSE-T sshfs hangs on auth failure/bad paths; the solution is to pre-authenticate with an SSH ControlMaster + pre-check the remote path first, then let sshfs reuse the connection.
+- Multiple connections under one Finder volume; connect and disconnect them
+  independently.
+- Key, password, and `~/.ssh/config` alias authentication (aliases keep
+  `ProxyJump`/`Include`/`IdentityFile` semantics).
+- Read-only connections.
+- Automatic reconnect after a dropped transport, a network change, or wake
+  from sleep (exponential backoff, at most six attempts).
+- Finder eject coordination: ejecting `RemoteDrive` disconnects the
+  connections and explains what happened instead of leaving a stale volume.
+- Copy Diagnostics: a redacted support report (versions, mount table, recent
+  logs) on the pasteboard and under `~/Library/Logs/RemoteDrive/`.
+- English and Simplified Chinese UI.
+- Launch at login (`SMAppService`).
+- Universal build for Apple silicon and Intel.
 
-**Phase 1 is complete**: the SwiftPM `RemoteDriveCore` library + `remotedrivectl` CLI cover the full mount lifecycle,
-host-key validation, read-only mounts, reconnect after disconnect, and failure cleanup. All 35 integration tests pass in the VM.
+## Requirements
 
-**Phase 2 is complete and Phase 3 (robustness) is in progress**: the menu-bar app `RemoteDrive.app` (SwiftUI + AppKit) can already be built, installed, and run:
-the connection list and editor, host-key confirmation, password/Keychain, first-launch detection, launch at login
-(`SMAppService`), the preferences window (General / New Connection / Advanced pages, where launch behavior and
-new-connection defaults can be set), using `~/.ssh/config` host aliases directly (including ProxyJump/Include), and
-quit and crash-recovery cleanup are all implemented, and automated acceptance has been completed in the VM (automatic
-mount on launch, add/delete connections, quit cleanup, immediate relaunch after quit, login-item toggle, ssh alias connections).
-New connections default to the remote path `~/` (`~` is expanded by the app by querying the remote `$HOME` over SSH before being handed to sshfs).
-The disconnect/wake supervisor reconnects automatically with exponential backoff (2–60 seconds, at most 6 attempts)
-after sshfs exits, the ControlMaster dies, the network recovers, or the machine wakes from sleep; manually
-disconnected connections are not restored automatically.
-Ejecting `RemoteDrive` in Finder first warns that connections remain and automatically disconnects them all; ejecting
-again then succeeds.
-"Copy Diagnostics" in the menu and main window produces a redacted support report (versions, mount table, recent
-logs) on the pasteboard and under `~/Library/Logs/RemoteDrive/`; `unmount.log` rotates at 256 KB. The UI follows
-the system language (English / Simplified Chinese).
-On quit the app only performs a quick cancellation (about 0.5 seconds, briefly waiting for sshfs to exit on each
-connection before returning); the actual unmount/cleanup is done by the separate `remotedrive-unmount` process;
-when `umount` is refused (EPERM on a dead mount) it falls back to DiskArbitration, and leftover mounts are cleaned up
-precisely on the next connection.
+- macOS 13 Ventura or later (arm64 or x86_64).
+- [FUSE-T](https://www.fuse-t.org/) 1.2.9 or later (userspace FUSE; no kernel
+  extension).
+- `sshfs` 1.0.2 or later, which ships with the FUSE-T installer and is
+  expected at `/usr/local/bin/sshfs`.
+- Capable of reaching the remote hosts over SSH; no root access is needed at
+  runtime.
+
+Installing FUSE-T/sshfs needs an administrator password. RemoteDrive does not install
+it or ask for admin credentials.
+
+## Install
+
+1. Download `RemoteDrive-<version>-universal.dmg` from
+   [Releases](https://github.com/heruiwoniou/RemoteDrive/releases).
+2. Install FUSE-T from <https://www.fuse-t.org/> (the installer also provides
+   `sshfs`).
+3. Open the DMG and drag **RemoteDrive** to `/Applications`.
+4. The preview build is ad-hoc signed, so Gatekeeper will block the first
+   launch. Either right-click the app and choose **Open**, or clear the
+   quarantine attribute once:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/RemoteDrive.app
+   ```
+
+5. Launch RemoteDrive. The menu-bar icon opens the connection list; add a
+   connection with **Add Connection**, then connect it. `RemoteDrive` appears
+   under Finder → Locations.
+
+## Security and privacy
+
+- Passwords are stored in the login Keychain for properly signed builds.
+  Ad-hoc development builds use `0600` files under
+  `~/Library/Application Support/RemoteDrive/secrets/` instead, because their
+  signature changes on every build and the Keychain would keep prompting.
+- RemoteDrive does not collect telemetry and does not send data anywhere; it
+  runs `ssh` and `sshfs` against the hosts you configure.
+- Diagnostics redact credential-looking values, but review a report before
+  sharing it: it contains host names, paths, and recent `ssh -v` output.
+- No administrator password is requested at runtime. Do not grant the app
+  permissions it asks for only when you choose to.
+
+## How it works
+
+An APFS sparsebundle is attached as `/Volumes/RemoteDrive`. Each connection is
+an `sshfs` mount inside it, reused over a shared `ssh` ControlMaster. On quit,
+the app kills `sshfs` and the FUSE-T helper, and a separate
+`remotedrive-unmount` process unmounts the sub-mounts and detaches the volume.
+
+The design and all known pitfalls are documented in
+[docs/architecture.md](docs/architecture.md) and
+[docs/maintenance.md](docs/maintenance.md).
+
+## Development
+
+Requirements: CommandLineTools or Xcode with Swift 6, plus FUSE-T/sshfs for
+mount testing.
 
 ```bash
-swift build
-swift test                                       # 86 swift-testing unit tests
+swift build && swift test        # 86 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
-# Or use a host alias from ~/.ssh/config directly (ProxyJump/Include/IdentityFile all take effect)
-swift run remotedrivectl ssh-hosts
-swift run remotedrivectl mount --name dev --ssh-config dev --path /home/me/project
 swift run remotedrivectl list
 swift run remotedrivectl unmount dev
 ```
 
-See also:
+App and packaging:
 
-- [Maintenance and Updates Guide](docs/maintenance.md) (daily commands, invariants, troubleshooting, dependency upgrades)
-- [Phase 0 Validation Report](docs/phase-0-findings.md)
-- [Phase 1 Core/CLI Report](docs/phase-1-cli.md)
-- [Phase 2 Menu-Bar App](docs/phase-2-app.md)
-- [Architecture](docs/architecture.md)
-- [Phased Implementation Plan](docs/roadmap.md)
-
-## Technology Choices (MVP)
-
-| Layer | Choice |
-|---|---|
-| Finder volume | APFS sparsebundle, volume name `RemoteDrive` |
-| Sub-mount | sshfs + `-o nobrowse` |
-| FUSE backend | FUSE-T 1.2.9 |
-| Authentication | SSH ControlMaster + askpass helper |
-| UI | SwiftUI + AppKit (menu bar) |
-| Distribution | Developer ID + notarization, non-sandboxed, distributed outside the App Store |
-| Future direction | FSKit native filesystem |
-
-## Repository Structure
-
-```text
-CLAUDE.md                # Repository conventions: build/verify commands, hard constraints
-docs/
-  maintenance.md         # Maintenance entry point: commands, invariants, troubleshooting, upgrades
-  phase-0-findings.md
-  phase-1-cli.md
-  phase-2-app.md
-  architecture.md
-  roadmap.md
-Sources/
-  RemoteDriveCore/       # Core library: sparsebundle, SSH, sshfs, cleanup, state
-  remotedrivectl/        # Phase 1 CLI validation tool
-  RemoteDriveApp/        # Phase 2 SwiftUI menu-bar app
-  remotedrive-askpass/   # askpass helper invoked by OpenSSH
-  remotedrive-unmount/   # Standalone cleanup process for quit/repair
-Tests/
-  RemoteDriveCoreTests/  # swift-testing unit tests
-Scripts/
-  deploy-vm.sh           # Build and deploy the CLI + helpers to the test VM
-  vm-phase1-test.sh      # In-VM integration tests (35)
-  vm-quit-test.sh        # App quit-cleanup regression (mount → SIGTERM → check for leftovers)
-  build-app.sh           # Build build/RemoteDrive.app
-  install-vm-app.sh      # Build and install to the test VM
+```bash
+Scripts/build-app.sh             # debug app bundle in build/RemoteDrive.app
+Scripts/build-app.sh release     # universal (arm64 + x86_64) release bundle
+Scripts/build-dmg.sh             # universal DMG + SHA-256 in build/
+Scripts/install-vm-app.sh        # install to the test VM (macvm.host)
+Scripts/vm-quit-test.sh 3        # quit-cleanup regression inside the VM
 ```
 
-The app is a SwiftPM executable target + an assembly script (`Scripts/build-app.sh`); it does not depend on an Xcode project.
+Mounting and quit-cleanup changes must be tested on a macOS VM with one
+launch → quit → relaunch round, including a read-only connection; see
+[CLAUDE.md](CLAUDE.md) and [docs/phase-2-app.md](docs/phase-2-app.md) §5.12.
 
-## Development Environment
+## Known limitations
 
-- macOS 13+ (macOS 15/26 recommended)
-- CommandLineTools + SwiftPM are enough to build Core/CLI/App; Xcode is only needed for XCTest or an Xcode project
-- FUSE-T 1.2.9 + sshfs 1.0.2 (runtime dependency, requires admin installation)
-- Mount/Finder integration testing is best done in a macOS VM
+- The preview is **ad-hoc signed and not notarized**; expect a Gatekeeper
+  warning on first launch.
+- The Intel slice is built and checked in CI but has not been run on Intel
+  hardware yet; Apple silicon is the tested platform.
+- FUSE-T/sshfs must be installed manually and requires an administrator.
+- The menu-bar status item is not exposed by name in the accessibility tree,
+  and the Finder Locations sidebar cannot be inspected through it; those two
+  are verified manually.
+- Automatic reconnect stops after six attempts (~2 minutes) and the health
+  check runs every 30 seconds, so recovering a dead ControlMaster can take up
+  to a minute.
+- Mount-layer error strings are currently Chinese even in the English UI;
+  UI-level strings are localized.
+- Ejecting an individual sub-mount is not intercepted; disconnect the
+  connection in the app instead.
+- Commercial distribution of FUSE-T requires a commercial license from its
+  authors.
 
-## Known Limitations
+## Contributing
 
-- The CLI's password authentication needs the password supplied externally (`--askpass-from-env` is for tests only); inside the app it is supplied through a password prompt sheet.
-- Password storage: properly signed builds (Developer ID, with a Team ID) write to the login Keychain; **ad-hoc development builds**
-  write to `Application Support/RemoteDrive/secrets/*.secret` (0600) instead. For the reason, see
-  [phase-2-app.md §5.7](docs/phase-2-app.md): the ad-hoc signature changes on every build, causing repeated Keychain authorization prompts.
-- Ejecting the `RemoteDrive` volume from Finder is coordinated through DiskArbitration: while
-  sub-mounts exist the app refuses with an explanatory message and disconnects every connection,
-  so the next eject succeeds. Ejecting an individual sub-mount is still not intercepted; use the
-  app to disconnect that connection.
-- Automatic reconnect only applies to connections with 「断线重连」 (Reconnect on disconnect)
-  enabled; it stops after 6 attempts (~2 minutes), and the health check runs every 30 seconds,
-  so a dead ControlMaster can take up to a minute to be rebuilt.
-- The login item is wired to `SMAppService` (the toggle on the preferences 「通用」 (General) page); the preferences
-  window already has three pages (see [phase-2-app.md §5.13](docs/phase-2-app.md)). "Actually auto-launching after
-  login" needs verification by logging out/restarting on a real machine.
-- For `~/.ssh/config` alias connections, the host key is left to the user's own `~/.ssh/known_hosts` (the first
-  connection needs a one-time `ssh <alias>` in a terminal to accept it); no in-app fingerprint confirmation appears.
-- The menu-bar status item has no name in the accessibility tree, and the Finder 「位置」 (Locations) sidebar is not
-  exposed in the macOS 26 AX tree, so these two can only be accepted manually.
-- Commercial distribution of FUSE-T requires a commercial license.
-- The app cannot go on the Mac App Store (non-sandboxed, launches external binaries, mounts volumes).
-- Admin permission is required to install FUSE-T/sshfs; the app does not need root at runtime.
+Bug reports and pull requests are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) (also available in
+[Chinese](CONTRIBUTING.zh-CN.md)) and the
+[Code of Conduct](CODE_OF_CONDUCT.md) first. Security issues: see
+[SECURITY.md](SECURITY.md).
 
 ## License
 
-TBD (depends on the FUSE-T license and distribution model).
+MIT — see [LICENSE](LICENSE). Third-party runtime dependencies (FUSE-T,
+sshfs, OpenSSH) are not bundled; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -237,6 +237,8 @@ changes with real input.
 | `docs/phase-1-cli.md` | Core/CLI implementation and integration-test records |
 | `docs/phase-2-app.md` | App shape, feature status, verification records, pitfalls (§5.x is the main reference) |
 | `docs/roadmap.md` | Phased plan and remaining work |
+| `docs/release.md` | Version bump, VM checklist, DMG, tag and GitHub release |
+| `docs/README.md` | Documentation index (user-facing docs are bilingual; engineering docs are English) |
 | `docs/maintenance.md` | This document: day-to-day maintenance and troubleshooting |
 
 When changing behavior, update the corresponding docs at the same time: feature status goes in

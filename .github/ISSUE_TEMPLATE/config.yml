@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/heruiwoniou/RemoteDrive/security/advisories/new
+    about: Report security issues privately; do not open a public issue.
+  - name: Maintenance and troubleshooting
+    url: https://github.com/heruiwoniou/RemoteDrive/blob/main/docs/maintenance.md
+    about: Commands, invariants, and fixes for common failures.

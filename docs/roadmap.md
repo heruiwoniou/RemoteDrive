@@ -193,21 +193,27 @@ Scripts/
 
 **Goal**: An installer suitable for public release.
 
+**In progress** (0.3.0-alpha developer preview): universal arm64/x86_64 build, `VERSION`-driven
+versioning, `Scripts/build-dmg.sh`, a tag-triggered GitHub release workflow, MIT license,
+third-party notices, and bilingual user-facing docs (see `docs/release.md`).
+
 **Tasks**:
 
-- Developer ID certificate; sign the app/helper/bundled binaries individually; Hardened Runtime.
-- `notarytool` notarization + staple.
+- [ ] Developer ID certificate; sign the app/helper/bundled binaries individually; Hardened Runtime.
+- [ ] `notarytool` notarization + staple.
 - DMG or PKG:
-  - Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall;
-  - Option B: in-app guided download and install.
+  - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum;
+  - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall;
+  - [ ] Option B: in-app guided download and install.
 - FUSE-T license compliance:
-  - Purchase/confirm a commercial license;
-  - Or switch to macFUSE / FSKit.
-- Auto-update (Sparkle 2) or a manual update check.
-- Uninstaller: quit the app, unmount connections, detach, remove the Login Item, optionally delete the sparsebundle/Keychain.
-- Privacy statement: no remote data collected; diagnostic logs stay local.
-- Clean-VM test matrix: macOS 14/15/26, arm64 (Intel optional).
-- Upgrade test: connections/Keychain are preserved from the old version to the new one.
+  - [ ] Purchase/confirm a commercial license;
+  - [ ] Or switch to macFUSE / FSKit.
+- [ ] Auto-update (Sparkle 2) or a manual update check.
+- [ ] Uninstaller: quit the app, unmount connections, detach, remove the Login Item, optionally delete the
+      sparsebundle/Keychain.
+- [ ] Privacy statement: no remote data collected; diagnostic logs stay local.
+- [ ] Clean-VM test matrix: macOS 14/15/26, arm64 + Intel (CI only proves the Intel slice builds).
+- [ ] Upgrade test: connections/Keychain are preserved from the old version to the new one.
 
 **Acceptance criteria**:
 

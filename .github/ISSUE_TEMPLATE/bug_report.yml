@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a problem with RemoteDrive
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Before pasting logs or a diagnostics report, make
+        sure it contains no passwords or private keys. Security issues must not
+        be filed here — see [SECURITY.md](../blob/main/SECURITY.md).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a connection with ...
+        2. Click Connect
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: RemoteDrive version
+      description: From the DMG name or RemoteDrive → Settings.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and hardware
+      placeholder: macOS 26.6.2, Apple silicon (M2)
+    validations:
+      required: true
+  - type: input
+    id: deps
+    attributes:
+      label: FUSE-T and sshfs versions
+      description: "`pkgutil --pkg-info com.fuse-t.fuse-t` and `sshfs --version`"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (reviewed)
+      description: |
+        Use Copy Diagnostics in the app, then paste the relevant part. Remove
+        anything you do not want public (host names, paths, ssh debug output).
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmation
+      options:
+        - label: I removed passwords, tokens and private keys from everything I pasted.
+          required: true

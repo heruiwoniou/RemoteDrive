@@ -1,0 +1,138 @@
+# RemoteDrive
+
+[English](README.md) | 简体中文
+
+[![CI](https://github.com/heruiwoniou/RemoteDrive/actions/workflows/ci.yml/badge.svg)](https://github.com/heruiwoniou/RemoteDrive/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/heruiwoniou/RemoteDrive?include_prereleases)](https://github.com/heruiwoniou/RemoteDrive/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/macOS-13%2B%20arm64%20%7C%20x86__64-lightgrey)
+
+RemoteDrive 是一个 macOS 菜单栏应用：把多个 SSH/SFTP 远程目录挂载到 Finder 里同一个
+**RemoteDrive** 位置下，用任意 App 浏览、编辑远程文件，不必再反复敲终端 `sshfs` 命令。
+
+```text
+Finder → 位置
+└── RemoteDrive
+    ├── server-a
+    ├── server-b
+    └── ...
+```
+
+Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂载使用 `nobrowse`，
+不会作为独立卷出现在侧栏。
+
+> **状态：开发者预览版（0.3.0-alpha）。** 日常使用已经可用，但构建是 ad-hoc 签名、
+> 尚未公证。参见[已知限制](#已知限制)。
+
+## 功能
+
+- 一个 Finder 卷下管理多个连接，可独立连接/断开。
+- 支持密钥、password 和 `~/.ssh/config` 别名认证（别名保留
+  `ProxyJump`/`Include`/`IdentityFile` 语义）。
+- 只读连接。
+- SSH 传输断开、网络变化或睡眠唤醒后自动重连（指数退避，最多 6 次）。
+- Finder 推出协调：在 Finder 中推出 `RemoteDrive` 时会先断开连接并说明原因，
+  不会留下卡死的卷。
+- 复制诊断信息：脱敏的支持报告（版本、挂载表、近期日志），写入粘贴板并保存到
+  `~/Library/Logs/RemoteDrive/`。
+- 英文 / 简体中文界面。
+- 登录时启动（`SMAppService`）。
+- 通用二进制，同时支持 Apple 芯片和 Intel。
+
+## 系统要求
+
+- macOS 13 Ventura 或更高版本（arm64 或 x86_64）。
+- [FUSE-T](https://www.fuse-t.org/) 1.2.9 或更高版本（用户态 FUSE，无需内核扩展）。
+- `sshfs` 1.0.2 或更高版本，随 FUSE-T 安装器提供，默认位于
+  `/usr/local/bin/sshfs`。
+- 能通过 SSH 访问目标主机；运行时不需要 root 权限。
+
+安装 FUSE-T/sshfs 需要管理员密码。RemoteDrive 不会代装，也不会索要管理员密码。
+
+## 安装
+
+1. 从 [Releases](https://github.com/heruiwoniou/RemoteDrive/releases) 下载
+   `RemoteDrive-<版本>-universal.dmg`。
+2. 从 <https://www.fuse-t.org/> 安装 FUSE-T（安装器同时提供 `sshfs`）。
+3. 打开 DMG，把 **RemoteDrive** 拖入 `/Applications`。
+4. 预览版是 ad-hoc 签名，macOS Gatekeeper 会拦截首次启动。可以右键点击
+   App 选择**打开**，或一次性移除隔离属性：
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/RemoteDrive.app
+   ```
+
+5. 启动 RemoteDrive。菜单栏图标打开连接列表，点击**添加连接**新建连接并连接。
+   Finder → 位置中会出现 `RemoteDrive`。
+
+## 安全与隐私
+
+- 正式签名版本的密码保存在登录钥匙串。ad-hoc 开发构建因每次构建签名都会变化，
+  改用 `~/Library/Application Support/RemoteDrive/secrets/` 下权限为 `0600`
+  的文件，避免钥匙串反复弹窗。
+- RemoteDrive 不收集遥测，不向任何地方上传数据；它只对你配置的主机运行 `ssh`
+  和 `sshfs`。
+- 诊断报告会脱敏疑似凭据的值，但其中仍包含主机名、路径和近期 `ssh -v` 输出，
+  分享前请自行检查。
+- 运行时不索取管理员密码；除非你主动选择，否则不要授予额外权限。
+
+## 工作原理
+
+一个 APFS sparsebundle 挂载为 `/Volumes/RemoteDrive`，每个连接是其中的一个
+`sshfs` 挂载，复用同一条 `ssh` ControlMaster 连接。退出应用时只结束 `sshfs`
+和 FUSE-T helper，由独立的 `remotedrive-unmount` 进程完成卸载子挂载和分离卷。
+
+设计与全部已知坑见 [docs/architecture.md](docs/architecture.md) 和
+[docs/maintenance.md](docs/maintenance.md)（工程文档仅英文）。
+
+## 开发
+
+需要 CommandLineTools 或带 Swift 6 的 Xcode；挂载测试还需要 FUSE-T/sshfs。
+
+```bash
+swift build && swift test        # 86 个 swift-testing 单元测试
+swift run remotedrivectl doctor
+swift run remotedrivectl mount --name dev --host example.com --user me \
+    --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
+swift run remotedrivectl list
+swift run remotedrivectl unmount dev
+```
+
+App 与打包：
+
+```bash
+Scripts/build-app.sh             # 调试构建 build/RemoteDrive.app
+Scripts/build-app.sh release     # 通用（arm64 + x86_64）发布构建
+Scripts/build-dmg.sh             # 生成通用 DMG 与 SHA-256
+Scripts/install-vm-app.sh        # 安装到测试 VM（macvm.host）
+Scripts/vm-quit-test.sh 3        # 在 VM 内跑退出清理回归
+```
+
+涉及挂载/退出清理的改动必须在 macOS 虚拟机上完成一轮“启动 → 退出 → 重启”，
+并单独验证只读连接；见 [CLAUDE.md](CLAUDE.md) 与
+[docs/phase-2-app.md](docs/phase-2-app.md) §5.12。
+
+## 已知限制
+
+- 预览版为 **ad-hoc 签名、未公证**，首次启动会出现 Gatekeeper 警告。
+- Intel 架构会构建并在 CI 中检查，但尚未在 Intel 真机上运行；目前验证过的平台是
+  Apple 芯片。
+- FUSE-T/sshfs 需手动安装，且需要管理员权限。
+- 菜单栏状态项在辅助功能树中没有名称，Finder“位置”侧栏也无法通过辅助功能树检查，
+  这两项只能人工验收。
+- 自动重连最多 6 次（约 2 分钟），健康检查每 30 秒一次，因此失效的 ControlMaster
+  最长约一分钟才能恢复。
+- 挂载层错误描述目前仍是中文（即使界面为英文）；UI 层字符串已本地化。
+- 单独推出某个子挂载不会被拦截；请在 App 中断开该连接。
+- 商业分发 FUSE-T 需要向其作者购买商业许可。
+
+## 贡献
+
+欢迎提交 issue 和 PR。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（另有
+[中文版](CONTRIBUTING.zh-CN.md)）和[行为准则](CODE_OF_CONDUCT.md)。
+安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。第三方运行时依赖（FUSE-T、sshfs、OpenSSH）不随
+仓库或安装包分发，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
