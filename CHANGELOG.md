@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Scripts/uninstall.sh`, also shipped as `Uninstall RemoteDrive.command` in the
+  DMG: quits the app, detaches the volume, removes the login item, logs and
+  runtime sockets; `--purge` also deletes connections, secrets, host keys, the
+  sparsebundle and preferences.
+- `Scripts/sign-and-notarize.sh`: Developer ID signing with Hardened Runtime,
+  app and DMG notarization and stapling, and checksum regeneration.
+- `Scripts/vm-upgrade-test.sh`: checks that connections, secrets and
+  autoConnect mounts survive a bundle swap.
+- `PRIVACY.md` / `PRIVACY.zh-CN.md`: what is stored locally, network access, and
+  what a diagnostics report contains.
+
 ## [0.3.0-alpha.2] - 2026-11-29
 
 ### Fixed

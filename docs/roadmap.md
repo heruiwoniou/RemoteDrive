@@ -194,26 +194,31 @@ Scripts/
 **Goal**: An installer suitable for public release.
 
 **In progress** (0.3.0-alpha developer preview): universal arm64/x86_64 build, `VERSION`-driven
-versioning, `Scripts/build-dmg.sh`, a tag-triggered GitHub release workflow, MIT license,
-third-party notices, and bilingual user-facing docs (see `docs/release.md`).
+versioning, `Scripts/build-dmg.sh` (now including the uninstaller), a tag-triggered GitHub release
+workflow, MIT license, third-party notices, bilingual user-facing docs, a privacy policy, a
+Developer ID signing/notarization script and a VM upgrade-preservation test (see `docs/release.md`).
 
 **Tasks**:
 
 - [ ] Developer ID certificate; sign the app/helper/bundled binaries individually; Hardened Runtime.
-- [ ] `notarytool` notarization + staple.
+      `Scripts/sign-and-notarize.sh` is ready and needs a certificate.
+- [ ] `notarytool` notarization + staple (wired into the same script; not yet run).
 - DMG or PKG:
-  - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum;
+  - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum, uninstaller;
   - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall;
   - [ ] Option B: in-app guided download and install.
 - FUSE-T license compliance:
   - [ ] Purchase/confirm a commercial license;
   - [ ] Or switch to macFUSE / FSKit.
 - [ ] Auto-update (Sparkle 2) or a manual update check.
-- [ ] Uninstaller: quit the app, unmount connections, detach, remove the Login Item, optionally delete the
-      sparsebundle/Keychain.
-- [ ] Privacy statement: no remote data collected; diagnostic logs stay local.
+- [x] Uninstaller: `Scripts/uninstall.sh` quits the app, unmounts and detaches, removes the Login
+      Item, logs and runtime state; `--purge` also deletes the connections, secrets, Keychain items
+      and sparsebundle.
+- [x] Privacy statement: `PRIVACY.md` / `PRIVACY.zh-CN.md` (no remote data collected; diagnostic
+      logs stay local).
 - [ ] Clean-VM test matrix: macOS 14/15/26, arm64 + Intel (CI only proves the Intel slice builds).
-- [ ] Upgrade test: connections/Keychain are preserved from the old version to the new one.
+- [x] Upgrade test: `Scripts/vm-upgrade-test.sh` checks that connections, secrets and autoConnect
+      mounts survive a bundle swap; run it for every release.
 
 **Acceptance criteria**:
 

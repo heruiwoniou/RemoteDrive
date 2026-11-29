@@ -65,6 +65,21 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 5. 启动 RemoteDrive。菜单栏图标打开连接列表，点击**添加连接**新建连接并连接。
    Finder → 位置中会出现 `RemoteDrive`。
 
+## 卸载
+
+DMG 内附带 `Uninstall RemoteDrive.command`；源码检出可直接使用
+`Scripts/uninstall.sh`。先退出 RemoteDrive，然后：
+
+```bash
+Scripts/uninstall.sh --dry-run   # 只列出将要删除的内容
+Scripts/uninstall.sh             # 移除 App、登录项、日志与运行 socket
+Scripts/uninstall.sh --purge     # 同时删除连接、密钥、主机密钥和 sparsebundle
+```
+
+默认保留连接设置、密钥、主机密钥与 sparsebundle，重装后可继续使用。`--purge`
+还会删除 `~/Library/Application Support/RemoteDrive`、`~/.remotedrive`、钥匙串
+条目和 `com.remotedrive.app` 偏好设置。
+
 ## 安全与隐私
 
 - 正式签名版本的密码保存在登录钥匙串。ad-hoc 开发构建因每次构建签名都会变化，
@@ -75,6 +90,8 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 - 诊断报告会脱敏疑似凭据的值，但其中仍包含主机名、路径和近期 `ssh -v` 输出，
   分享前请自行检查。
 - 运行时不索取管理员密码；除非你主动选择，否则不要授予额外权限。
+- [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md) 列出了 RemoteDrive 在本机保存的每个文件
+  和发起的每个网络连接。
 
 ## 工作原理
 
@@ -106,6 +123,9 @@ Scripts/build-app.sh release     # 通用（arm64 + x86_64）发布构建
 Scripts/build-dmg.sh             # 生成通用 DMG 与 SHA-256
 Scripts/install-vm-app.sh        # 安装到测试 VM（macvm.host）
 Scripts/vm-quit-test.sh 3        # 在 VM 内跑退出清理回归
+Scripts/vm-upgrade-test.sh --new-app <bundle>   # 在 VM 内跑升级保留测试
+Scripts/sign-and-notarize.sh     # Developer ID 签名与公证（需要证书）
+Scripts/uninstall.sh             # 从本机卸载（--purge 彻底删除）
 ```
 
 涉及挂载/退出清理的改动必须在 macOS 虚拟机上完成一轮“启动 → 退出 → 重启”，

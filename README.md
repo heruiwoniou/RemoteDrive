@@ -73,6 +73,22 @@ it or ask for admin credentials.
    connection with **Add Connection**, then connect it. `RemoteDrive` appears
    under Finder → Locations.
 
+## Uninstall
+
+The DMG includes `Uninstall RemoteDrive.command`; in a source checkout use
+`Scripts/uninstall.sh`. Quit RemoteDrive first, then:
+
+```bash
+Scripts/uninstall.sh --dry-run   # list what would be removed
+Scripts/uninstall.sh             # app, login item, logs, runtime sockets
+Scripts/uninstall.sh --purge     # also connections, secrets, host keys, sparsebundle
+```
+
+The default keeps your connection settings, secrets, host keys and sparsebundle,
+so reinstalling resumes where you left off. `--purge` also deletes
+`~/Library/Application Support/RemoteDrive`, `~/.remotedrive`, the Keychain items
+and the `com.remotedrive.app` preferences.
+
 ## Security and privacy
 
 - Passwords are stored in the login Keychain for properly signed builds.
@@ -85,6 +101,8 @@ it or ask for admin credentials.
   sharing it: it contains host names, paths, and recent `ssh -v` output.
 - No administrator password is requested at runtime. Do not grant the app
   permissions it asks for only when you choose to.
+- [PRIVACY.md](PRIVACY.md) lists every file RemoteDrive keeps on your Mac and
+  every network connection it makes.
 
 ## How it works
 
@@ -119,6 +137,9 @@ Scripts/build-app.sh release     # universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # universal DMG + SHA-256 in build/
 Scripts/install-vm-app.sh        # install to the test VM (macvm.host)
 Scripts/vm-quit-test.sh 3        # quit-cleanup regression inside the VM
+Scripts/vm-upgrade-test.sh --new-app <bundle>   # upgrade-preservation test in the VM
+Scripts/sign-and-notarize.sh     # Developer ID signing + notarization (needs a certificate)
+Scripts/uninstall.sh             # uninstall from this Mac (--purge for a full wipe)
 ```
 
 Mounting and quit-cleanup changes must be tested on a macOS VM with one
