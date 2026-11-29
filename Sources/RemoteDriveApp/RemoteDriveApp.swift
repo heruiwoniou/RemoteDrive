@@ -21,7 +21,13 @@ struct RemoteDriveApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static private(set) var shared: AppDelegate!
 
-    private var signalSources: [DispatchSourceSignal] = []
+    /// Write end of the self-pipe that the signal handler fills. POSIX signal
+    /// handlers may only call async-signal-safe functions, so they do not touch
+    /// any app state.
+    nonisolated(unsafe) private static var quitSignalPipeWrite: Int32 = -1
+
+    private var quitSignalSource: CFRunLoopSource?
+    private var quitSignalDescriptor: CFFileDescriptor?
     private var mainWindow: NSWindow?
     private var preferencesWindow: NSWindow?
 
@@ -36,33 +42,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMainWindow()
         }
 
-        // Quitting from the Dock/Activity Monitor uses SIGTERM, which Cocoa
-        // does not turn into applicationWillTerminate by itself. Route it
-        // through NSApp.terminate so unmount/detach always run.
-        for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
-            signal(signalNumber, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(
-                signal: signalNumber,
-                queue: .main
-            )
-            source.setEventHandler {
-                // Do not route through NSApp.terminate: while a sheet (for
-                // example the password prompt) is up, AppKit defers
-                // termination and the process would never quit.
-                MainActor.assumeIsolated {
-                    AppModel.shared.shutdown()
-                }
-                exit(0)
-            }
-            source.resume()
-            signalSources.append(source)
-        }
+        installQuitSignalHandling()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppModel.shared.shutdown()
         }
+    }
+
+    /// Quitting from the Dock, Activity Monitor or a logout uses SIGTERM, which
+    /// Cocoa does not turn into `applicationWillTerminate` by itself.
+    ///
+    /// A main-queue `DispatchSourceSignal` and `NSApp.terminate` are both
+    /// deferred while `NSAlert.runModal` (or `NSOpenPanel`) is up, because the
+    /// modal run loop does not drain the main queue, so the app would ignore a
+    /// logout for as long as the alert stayed on screen. The signal handler
+    /// therefore writes one byte to a self-pipe (async-signal-safe), and a
+    /// `CFFileDescriptor` run-loop source performs the shutdown on the main
+    /// thread. The source is registered for the default, common and modal panel
+    /// modes, so it also fires during a modal alert; it costs nothing while
+    /// idle.
+    private func installQuitSignalHandling() {
+        var fileDescriptors: [Int32] = [-1, -1]
+        guard pipe(&fileDescriptors) == 0 else { return }
+        // The handler must never block, even if nothing drains the pipe.
+        _ = fcntl(fileDescriptors[1], F_SETFL, O_NONBLOCK)
+        AppDelegate.quitSignalPipeWrite = fileDescriptors[1]
+
+        for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
+            signal(signalNumber) { _ in
+                var byte: UInt8 = 0
+                _ = write(AppDelegate.quitSignalPipeWrite, &byte, 1)
+            }
+        }
+
+        guard let descriptor = CFFileDescriptorCreate(
+            kCFAllocatorDefault,
+            fileDescriptors[0],
+            true,
+            { _, _, _ in
+                // Do not route through NSApp.terminate: AppKit defers
+                // termination while a sheet is up.
+                MainActor.assumeIsolated {
+                    AppModel.shared.shutdown()
+                }
+                exit(0)
+            },
+            nil
+        ) else { return }
+        CFFileDescriptorEnableCallBacks(descriptor, kCFFileDescriptorReadCallBack)
+        guard let source = CFFileDescriptorCreateRunLoopSource(
+            kCFAllocatorDefault,
+            descriptor,
+            0
+        ) else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CFRunLoopAddSource(
+            CFRunLoopGetMain(),
+            source,
+            CFRunLoopMode(rawValue: RunLoop.Mode.modalPanel.rawValue as CFString)
+        )
+        quitSignalDescriptor = descriptor
+        quitSignalSource = source
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

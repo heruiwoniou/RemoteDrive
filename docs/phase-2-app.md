@@ -775,6 +775,25 @@ designated requirement is pinned to the cdhash, which changes on every build, so
 update itself reliably. The alert therefore opens the GitHub release page; Sparkle stays a Phase 4 item
 for after Developer ID signing (`docs/release.md` §6).
 
+### 5.22 A SIGTERM while a modal alert is up must still quit
+
+**Problem**: `NSAlert.runModal` (the update alerts) and `NSOpenPanel` (choosing a key file) run the main
+run loop in `NSModalPanelRunLoopMode`, which does not drain the main dispatch queue. The quit signal
+handler was a `DispatchSourceSignal` on the main queue, so a SIGTERM from logout, Activity Monitor or
+`kill` while an alert was open was never processed; `NSApp.terminate` is deferred in that state too. On
+the VM the app ignored SIGTERM for over 60 seconds and only `SIGKILL` stopped it, after which the
+sub-mounts stayed up until a manual cleanup. Adding the modal mode to the common modes does not help,
+because the main queue is not a run-loop source that would then fire.
+
+**Solution**: the POSIX handler only writes one byte to a self-pipe
+(async-signal-safe); a `CFFileDescriptor` run-loop source registered in `defaultMode`, `commonModes` and
+`NSModalPanelRunLoopMode` calls `AppModel.shutdown()` on the main thread and then `exit(0)`. Unlike the
+main dispatch queue, a run-loop source is serviced by the modal loop too, so it fires during an alert and
+costs nothing while idle. Verified on the VM: with the "up to date" alert on screen, `kill -TERM` exits
+the app right away and `remotedrive-unmount` detaches the volume and empties the run directory (84 s in
+that run because the kernel kept a dead mount busy; the normal quit path is unchanged). Do not replace
+this with a main-queue `DispatchSource` or a polling timer.
+
 ## 6. Known Gaps
 
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual

@@ -93,6 +93,11 @@ changes with real input.
   `CleanupService.waitForUnmountHelper` (at most 15 seconds); before each unmount/cleanup/detach step the helper
   re-reads `app.pid` via `abortCheck` and aborts if another instance has registered (log `aborted=newer-instance`).
   Otherwise the old helper would unmount the mounts the new instance just attached and detach the volume.
+- SIGTERM/SIGINT/SIGHUP must be handled while a modal alert is up: a main-queue `DispatchSourceSignal` and
+  `NSApp.terminate` are both deferred by `NSAlert.runModal`/`NSOpenPanel`. The POSIX handler only writes to a
+  self-pipe; a `CFFileDescriptor` run-loop source registered in the default, common and
+  `NSModalPanelRunLoopMode` modes performs the shutdown (phase-2 §5.22). Do not go back to a main-queue
+  dispatch source or a polling timer.
 
 **Dead mounts**
 
