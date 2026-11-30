@@ -141,8 +141,9 @@ func render(pixels: Int, to url: URL) throws {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
     NSGraphicsContext.current?.imageInterpolation = .high
-    let scale = CGFloat(pixels) / designSize
-    NSGraphicsContext.current?.cgContext.scaleBy(x: scale, y: scale)
+    // The rep's logical size is the 1024-point design, so the context already
+    // maps that space onto the pixel grid; scaling here again would shrink the
+    // artwork into the bottom-left corner of every smaller representation.
     drawIcon()
     NSGraphicsContext.restoreGraphicsState()
 
