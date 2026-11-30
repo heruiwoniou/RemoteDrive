@@ -67,7 +67,7 @@ struct SetupView: View {
                 .foregroundStyle(ok ? .green : .orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).fontWeight(.medium)
-                Text(detail)
+                Text(LocalizedStringKey(detail))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -94,7 +94,7 @@ private struct DependencyRow: View {
                 .foregroundStyle(iconColor)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).fontWeight(.medium)
-                Text(detail)
+                Text(LocalizedStringKey(detail))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 status
