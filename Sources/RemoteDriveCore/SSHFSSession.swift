@@ -120,19 +120,7 @@ public final class SSHFSSession {
         }
         try prepareMountPoint()
 
-        let logURL = URL(fileURLWithPath: configuration.logPath)
-        try FileManager.default.createDirectory(
-            at: logURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        FileManager.default.createFile(
-            atPath: logURL.path,
-            contents: nil,
-            attributes: [.posixPermissions: 0o600]
-        )
-        let handle = try FileHandle(forWritingTo: logURL)
-        try handle.truncate(atOffset: 0)
+        let handle = try Self.prepareLog(at: URL(fileURLWithPath: configuration.logPath))
         logHandle = handle
 
         let process = Process()
@@ -169,6 +157,34 @@ public final class SSHFSSession {
         throw SSHFSSessionError.mountTimeout(
             "\(configuration.mountPoint)\n\(output)"
         )
+    }
+
+    /// Prepares the log file for an attempt that is about to start, archiving
+    /// the previous attempt's output as `<name>-sshfs.log.1`.
+    ///
+    /// A failed mount is explained by what sshfs printed, and the retry that
+    /// follows a failure used to truncate that copy before anyone could read
+    /// it: the 2026-11-30 first-mount report arrived with an empty log and
+    /// nothing to diagnose. One archive is enough — each attempt replaces it.
+    static func prepareLog(at logURL: URL) throws -> FileHandle {
+        let fm = FileManager.default
+        try fm.createDirectory(
+            at: logURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        LogRotation.rotate(logURL, keep: 1, fileManager: fm)
+
+        if !fm.fileExists(atPath: logURL.path) {
+            fm.createFile(
+                atPath: logURL.path,
+                contents: nil,
+                attributes: [.posixPermissions: 0o600]
+            )
+        }
+        let handle = try FileHandle(forWritingTo: logURL)
+        try handle.truncate(atOffset: 0)
+        return handle
     }
 
     /// Blocks until sshfs exits. Returns its termination status, or nil if no

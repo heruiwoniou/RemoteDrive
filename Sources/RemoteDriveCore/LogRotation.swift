@@ -1,13 +1,15 @@
 import Foundation
 
-/// Size-based rotation for append-only log files.
+/// Rotation for logs that are rewritten or appended to across launches.
 ///
-/// `unmount.log` is the only log that survives across launches: sshfs and
-/// master logs are truncated when a session starts. Keeping a couple of
-/// archives makes a bug report useful without letting the file grow forever.
+/// `unmount.log` grows across launches, and an sshfs log is truncated every
+/// time an attempt starts — which used to destroy the output of the attempt
+/// that had just failed. Archiving before the truncation keeps a bug report
+/// useful without letting a file grow forever.
 public enum LogRotation {
-    /// Rotates `url` to `<name>.1`, `<name>.2`, ... when it exceeds `maxBytes`,
-    /// keeping `keep` archives (oldest first is dropped).
+    /// Rotates `url` to `<name>.1`, `<name>.2`, ..., keeping `keep` archives
+    /// (the oldest is dropped) once the file exceeds `maxBytes`. Use `rotate`
+    /// for an unconditional rotation.
     public static func rotateIfNeeded(
         _ url: URL,
         maxBytes: Int = 256 * 1024,
@@ -15,10 +17,23 @@ public enum LogRotation {
         fileManager: FileManager = .default
     ) {
         guard maxBytes > 0,
-              let attributes = try? fileManager.attributesOfItem(atPath: url.path),
-              let size = attributes[.size] as? Int,
+              let size = size(of: url, fileManager: fileManager),
               size > maxBytes
         else { return }
+        rotate(url, keep: keep, fileManager: fileManager)
+    }
+
+    /// Archives `url` whatever its size, because the caller is about to
+    /// truncate it and the current contents are the only copy. A missing or
+    /// empty file is left alone: an empty archive would look like evidence.
+    public static func rotate(
+        _ url: URL,
+        keep: Int = 1,
+        fileManager: FileManager = .default
+    ) {
+        guard let size = size(of: url, fileManager: fileManager), size > 0 else {
+            return
+        }
 
         guard keep > 0 else {
             try? fileManager.removeItem(at: url)
@@ -44,5 +59,12 @@ public enum LogRotation {
             }
         }
         try? fileManager.moveItem(at: url, to: archive(1))
+    }
+
+    private static func size(of url: URL, fileManager: FileManager) -> Int? {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? Int
+        else { return nil }
+        return size
     }
 }

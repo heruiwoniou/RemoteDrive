@@ -64,6 +64,17 @@ public enum Diagnostics {
                 url: RemoteDrivePaths.sshfsLog(for: connection.displayName),
                 to: &lines
             )
+            // The attempt that failed is archived by the attempt that
+            // follows it, so a report made after a retry still carries the
+            // failure that caused the retry.
+            appendLog(
+                "\(connection.displayName) sshfs previous attempt",
+                url: URL(
+                    fileURLWithPath:
+                        RemoteDrivePaths.sshfsLog(for: connection.displayName).path + ".1"
+                ),
+                to: &lines
+            )
             appendLog(
                 "\(connection.displayName) master",
                 url: RemoteDrivePaths.masterLog(for: connection.displayName),

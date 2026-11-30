@@ -40,6 +40,9 @@ struct DiagnosticsTests {
         #expect(report.contains("read-only"))
         #expect(report.contains("autoConnect"))
         #expect(report.contains("== Logs =="))
+        // The attempt that failed is archived as `.1` by the next attempt, so
+        // a report made after a retry still carries the failure.
+        #expect(report.contains("diag-test-sshfs.log.1"))
         #expect(report.hasSuffix("\n"))
     }
 
@@ -84,8 +87,35 @@ struct LogRotationTests {
         #expect(!FileManager.default.fileExists(atPath: url.path + ".1"))
     }
 
-    @Test func largeFileBecomesFirstArchive() throws {
+    /// The sshfs log is truncated when an attempt starts, so the attempt that
+    /// just failed has to be archived first — whatever its size.
+    @Test func rotateArchivesASmallFileToo() throws {
         let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("agentrys-sshfs.log")
+        try write("boom", to: url)
+
+        LogRotation.rotate(url, keep: 1)
+
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(
+            try String(contentsOfFile: url.path + ".1", encoding: .utf8) == "boom"
+        )
+    }
+
+    @Test func rotateLeavesAnEmptyFileAlone() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("agentrys-sshfs.log")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+
+        LogRotation.rotate(url, keep: 1)
+
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(!FileManager.default.fileExists(atPath: url.path + ".1"))
+    }
+
+    @Test func largeFileBecomesFirstArchive() throws {        let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("unmount.log")
         try write(String(repeating: "a", count: 200), to: url)
