@@ -55,7 +55,10 @@ struct SecretPrompt: Identifiable {
 
 struct SetupStatus {
     var fuseTInstalled = false
+    var fuseTVersion: String?
+    var fuseTNeedsUpgrade = false
     var sshfsInstalled = false
+    var sshfsVersion: String?
     var volumeReady = false
     var volumeIssue: String?
     var checked = false
@@ -152,13 +155,11 @@ final class AppModel: ObservableObject {
     }
 
     func checkSetup() async {
-        let fm = FileManager.default
-        let fuse = fm.fileExists(atPath: "/Library/Application Support/fuse-t")
-        let sshfs = fm.isExecutableFile(atPath: RemoteDrivePaths.sshfs)
+        let installation = DependencyInstallation.detect()
         var volume = SparsebundleManager().isAttached()
         var volumeIssue: String?
 
-        if !volume, fuse, sshfs {
+        if !volume, installation.fuseTInstalled, installation.sshfsInstalled {
             do {
                 try SparsebundleManager().ensureAttached()
                 volume = true
@@ -172,8 +173,11 @@ final class AppModel: ObservableObject {
         }
 
         let status = SetupStatus(
-            fuseTInstalled: fuse,
-            sshfsInstalled: sshfs,
+            fuseTInstalled: installation.fuseTInstalled,
+            fuseTVersion: installation.fuseTVersion,
+            fuseTNeedsUpgrade: installation.fuseTNeedsUpgrade,
+            sshfsInstalled: installation.sshfsInstalled,
+            sshfsVersion: installation.sshfsVersion,
             volumeReady: volume,
             volumeIssue: volumeIssue,
             checked: true

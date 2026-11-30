@@ -26,8 +26,9 @@ public enum Diagnostics {
             "macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)"
                 + " (\(architecture))"
         )
-        lines.append("FUSE-T: \(fuseTVersion())")
-        lines.append("sshfs: \(sshfsVersion())")
+        let installation = DependencyInstallation.detect()
+        lines.append("FUSE-T: \(installation.fuseTVersion ?? "not installed")")
+        lines.append("sshfs: \(installation.sshfsVersion ?? "not installed")")
         lines.append("")
 
         let mounts = MountTable.entries()
@@ -203,52 +204,5 @@ public enum Diagnostics {
         #else
         return "unknown"
         #endif
-    }
-
-    private static func sshfsVersion() -> String {
-        guard FileManager.default.isExecutableFile(atPath: RemoteDrivePaths.sshfs)
-        else { return "not installed" }
-        guard let result = try? ProcessRunner.run(
-            executable: RemoteDrivePaths.sshfs,
-            arguments: ["--version"],
-            timeout: 5
-        ) else { return "unknown" }
-        let interesting = result.combinedOutput
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { $0.lowercased().contains("version") }
-        return interesting.isEmpty
-            ? "unknown"
-            : interesting.prefix(3).joined(separator: "; ")
-    }
-
-    private static func fuseTVersion() -> String {
-        let pkgutil = "/usr/sbin/pkgutil"
-        guard let list = try? ProcessRunner.run(
-            executable: pkgutil,
-            arguments: ["--pkgs"],
-            timeout: 5
-        ) else { return "unknown" }
-        guard let package = list.stdout
-            .split(whereSeparator: \.isNewline)
-            .map({ $0.trimmingCharacters(in: .whitespaces) })
-            .first(where: { $0.hasPrefix("org.fuse-t.core") })
-        else { return "not installed" }
-
-        guard let info = try? ProcessRunner.run(
-            executable: pkgutil,
-            arguments: ["--pkg-info", package],
-            timeout: 5
-        ) else { return package }
-        let version = info.stdout
-            .split(whereSeparator: \.isNewline)
-            .first { $0.hasPrefix("version:") }?
-            .split(separator: ":", maxSplits: 1)
-            .last?
-            .trimmingCharacters(in: .whitespaces)
-        if let version, !version.isEmpty {
-            return "\(version) (\(package))"
-        }
-        return package
     }
 }
