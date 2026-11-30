@@ -769,6 +769,15 @@ manual checks and are otherwise silent. The update alert also says that preview 
 signed and must be allowed again under Privacy & Security after downloading (remove that sentence when
 Developer ID signing lands).
 
+**Transient failures are retried**: a manual check once failed with a TLS handshake error right after an
+app install and succeeded when repeated seconds later; 100 successive TLS connections from the same VM
+then completed without a failure, so it is a one-off transport problem rather than a feed or app issue.
+`UpdateChecker` now tries the request up to `maxAttempts` (3) times when a `URLError` is transient
+(`secureConnectionFailed`, `networkConnectionLost`, `timedOut`, `cannotConnectToHost`, `dnsLookupFailed`,
+`notConnectedToInternet`), with a 400 ms then 800 ms backoff; the request is idempotent. HTTP errors
+such as a rate limit are reported immediately, and every transport error is wrapped in
+`UpdateCheckError.requestFailed` so the alert shows one consistent message.
+
 **Why no in-place install**: Sparkle 2 validates that an update has a valid code signature and that its
 designated requirement matches the installed app. Ad-hoc signatures have no Team ID and their
 designated requirement is pinned to the cdhash, which changes on every build, so a preview build cannot

@@ -10,6 +10,24 @@ struct UpdateCheckerTests {
         var request: URLRequest?
     }
 
+    private final class AttemptCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        var value: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
+
+        func increment() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            count += 1
+            return count
+        }
+    }
+
     private static func checker(
         json: String,
         status: Int = 200,
@@ -128,5 +146,58 @@ struct UpdateCheckerTests {
         #expect(request.value(forHTTPHeaderField: "User-Agent") == "RemoteDrive/0.3.0-alpha.2")
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/vnd.github+json")
         #expect(request.value(forHTTPHeaderField: "X-GitHub-Api-Version") == "2022-11-28")
+    }
+
+    @Test func retriesATransientTLSFailure() async throws {
+        let attempts = AttemptCounter()
+        let json = Self.feed([("v0.3.0-alpha.4", false, true)])
+        let checker = UpdateChecker(endpoint: Self.endpoint, retryDelay: .zero) { request in
+            if attempts.increment() == 1 {
+                throw URLError(.secureConnectionFailed)
+            }
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: nil
+            )!
+            return (Data(json.utf8), response)
+        }
+        let result = try await checker.check(currentVersion: "0.3.0-alpha.3")
+        #expect(result.latest.tag == "v0.3.0-alpha.4")
+        #expect(attempts.value == 2)
+    }
+
+    @Test func stopsRetryingAfterTheLastAttempt() async {
+        let attempts = AttemptCounter()
+        let checker = UpdateChecker(endpoint: Self.endpoint, retryDelay: .zero) { _ in
+            _ = attempts.increment()
+            throw URLError(.secureConnectionFailed)
+        }
+        let expected = UpdateCheckError.requestFailed(
+            URLError(.secureConnectionFailed).localizedDescription
+        )
+        await #expect(throws: expected) {
+            try await checker.check(currentVersion: "0.3.0")
+        }
+        #expect(attempts.value == UpdateChecker.maxAttempts)
+    }
+
+    @Test func doesNotRetryAnHTTPError() async {
+        let attempts = AttemptCounter()
+        let checker = UpdateChecker(endpoint: Self.endpoint, retryDelay: .zero) { request in
+            _ = attempts.increment()
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 403,
+                httpVersion: "HTTP/1.1",
+                headerFields: nil
+            )!
+            return (Data("[]".utf8), response)
+        }
+        await #expect(throws: UpdateCheckError.httpStatus(403)) {
+            try await checker.check(currentVersion: "0.3.0")
+        }
+        #expect(attempts.value == 1)
     }
 }
