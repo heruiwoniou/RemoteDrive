@@ -24,6 +24,8 @@ final class DependencyInstallModel: ObservableObject {
     let package: DependencyPackage
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var signatureDescription: String?
+    @Published private(set) var preparedVersion: String?
+    @Published private(set) var preparedByteCount: Int64?
 
     private let installer: PackageInstaller
     private let onInstalled: @MainActor () -> Void
@@ -48,6 +50,8 @@ final class DependencyInstallModel: ObservableObject {
         guard prepareTask == nil, pollTask == nil else { return }
         prepared = nil
         signatureDescription = nil
+        preparedVersion = nil
+        preparedByteCount = nil
         phase = .checking
 
         let installer = self.installer
@@ -69,7 +73,15 @@ final class DependencyInstallModel: ObservableObject {
             } catch is CancellationError {
                 self?.phase = .idle
             } catch {
-                self?.phase = .failed(String(describing: error))
+                if let self {
+                    self.phase = .failed(
+                        localized(
+                            "无法准备 %@：%@",
+                            self.package.displayName,
+                            String(describing: error)
+                        )
+                    )
+                }
             }
             self?.prepareTask = nil
             self?.workTask = nil
@@ -95,6 +107,8 @@ final class DependencyInstallModel: ObservableObject {
         }
         prepared = value
         signatureDescription = value.signature.description
+        preparedVersion = value.release.version.raw
+        preparedByteCount = value.release.byteCount
         phase = .ready
     }
 
@@ -132,7 +146,7 @@ final class DependencyInstallModel: ObservableObject {
             }
             guard let self, !Task.isCancelled else { return }
             self.pollTask = nil
-            self.phase = .failed(localized("安装未完成，请确认安装器是否已运行完成"))
+            self.phase = .failed(localized("安装未完成，请重新打开安装器或点「重新检测」。"))
         }
     }
 
@@ -148,6 +162,8 @@ final class DependencyInstallModel: ObservableObject {
         discardPreparedFile()
         prepared = nil
         signatureDescription = nil
+        preparedVersion = nil
+        preparedByteCount = nil
         phase = .idle
     }
 
