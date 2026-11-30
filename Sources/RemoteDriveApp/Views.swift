@@ -22,7 +22,7 @@ struct SetupView: View {
             )
             DependencyRow(
                 title: "sshfs",
-                detail: "FUSE-T 附带的 sshfs，应位于 /usr/local/bin/sshfs",
+                detail: "sshfs 由单独的上游安装器提供，应位于 /usr/local/bin/sshfs",
                 installedVersion: model.setup.sshfsVersion,
                 install: model.sshfsInstall,
                 isEnabled: model.setup.fuseTInstalled

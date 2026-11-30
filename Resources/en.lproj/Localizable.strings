@@ -95,7 +95,7 @@
 /* Setup */
 "RemoteDrive 需要准备环境" = "RemoteDrive Needs Setup";
 "无内核扩展的 FUSE 实现，安装到 /Library/Application Support/fuse-t" = "Kernel-extension-free FUSE implementation, installed to /Library/Application Support/fuse-t";
-"FUSE-T 附带的 sshfs，应位于 /usr/local/bin/sshfs" = "sshfs bundled with FUSE-T; should be at /usr/local/bin/sshfs";
+"sshfs 由单独的上游安装器提供，应位于 /usr/local/bin/sshfs" = "sshfs from its own upstream installer; should be at /usr/local/bin/sshfs";
 "RemoteDrive 磁盘映像" = "RemoteDrive Disk Image";
 "APFS sparsebundle，挂载后出现在 Finder 的「位置」中" = "APFS sparsebundle; appears in Finder's Locations after mounting";
 "安装 FUSE-T 后回到这里点「重新检测」。安装过程需要管理员密码，RemoteDrive 不会代你执行。" = "After installing FUSE-T, come back and click Check Again. Installation requires an administrator password; RemoteDrive will not do it for you.";
