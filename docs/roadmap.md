@@ -209,6 +209,8 @@ a release script that verifies the published DMG and an in-app update check (see
   - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum, uninstaller;
   - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall;
   - [ ] Option B: in-app guided download and install.
+- [x] App icon: `swift Scripts/make-icon.swift` draws the menu-bar symbol's drive-and-link shape
+      as `Resources/AppIcon.icns`; `Scripts/build-app.sh` ships it and `CFBundleIconFile` points at it.
 - FUSE-T license compliance:
   - [ ] Purchase/confirm a commercial license;
   - [ ] Or switch to macFUSE / FSKit.

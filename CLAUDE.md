@@ -10,6 +10,7 @@ swift build && swift test        # Unit tests must all pass (currently 106)
 Scripts/build-app.sh             # Debug app bundle (host architecture)
 Scripts/build-app.sh release     # Universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # Universal DMG + SHA-256 in build/
+swift Scripts/make-icon.swift    # Regenerate Resources/AppIcon.icns
 Scripts/changelog.sh             # CHANGELOG section from merged PRs and type/* labels
 Scripts/release.sh               # Prepare/publish a release (tests, changelog, tag, verify)
 Scripts/release-notes.sh         # Prepend the preview preamble to a GitHub release
