@@ -358,6 +358,40 @@ struct DependencyRowStateTests {
         #expect(state.offersInstall)
     }
 
+    @Test func aTimedOutAttemptDoesNotHideAnInstalledPackage() {
+        let state = DependencyRowState(isPresent: true, version: "1.2.9")
+
+        #expect(
+            state.status(phase: .timedOut)
+                == .installed("已安装 1.2.9")
+        )
+        #expect(
+            state.status(phase: .failed("下载失败"))
+                == .installed("已安装 1.2.9")
+        )
+    }
+
+    @Test func aMissingPackageStillShowsTheCoordinatorPhase() {
+        let state = DependencyRowState(isPresent: false, version: nil)
+
+        #expect(state.status(phase: .timedOut) == .phase(.timedOut))
+        #expect(state.status(phase: .failed("x")) == .phase(.failed("x")))
+    }
+
+    @Test func anOutdatedInstallKeepsTheUpgradeWarning() {
+        let state = DependencyRowState(
+            isPresent: true,
+            version: "1.2.0",
+            needsUpgrade: true,
+            minimumVersion: "1.2.9"
+        )
+
+        #expect(
+            state.status(phase: .idle)
+                == .upgradeNeeded(installed: "1.2.0", minimum: "1.2.9")
+        )
+    }
+
     @Test func preferencesReadPresenceNotVersion() {
         #expect(dependencyVersionText(present: true, version: "1.2.9") == "1.2.9")
         #expect(dependencyVersionText(present: true, version: nil) == "版本未知")

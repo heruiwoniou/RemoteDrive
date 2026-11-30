@@ -94,7 +94,12 @@ private struct DependencyRow: View {
     var isEnabled = true
 
     private var state: DependencyRowState {
-        DependencyRowState(isPresent: isPresent, version: installedVersion)
+        DependencyRowState(
+            isPresent: isPresent,
+            version: installedVersion,
+            needsUpgrade: needsUpgrade,
+            minimumVersion: minimumVersion
+        )
     }
 
     private var isInstalled: Bool { state.isInstalled }
@@ -127,27 +132,39 @@ private struct DependencyRow: View {
     }
 
     @ViewBuilder private var status: some View {
-        switch install.phase {
-        case .idle:
-            if needsUpgrade, let installedVersion, let minimumVersion {
-                Text(localized("已安装 %@（需要 %@ 或更高版本）", installedVersion, minimumVersion))
+        switch state.status(phase: install.phase) {
+        case .installed(let line):
+            Text(line)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case let .upgradeNeeded(installed, minimum):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localized("已安装 %@（需要 %@ 或更高版本）", installed, minimum))
                     .font(.caption)
                     .foregroundStyle(.orange)
                 Text(
                     localized(
                         "FUSE-T %@ 低于要求的 %@，请按 FUSE-T 文档卸载旧版本后重新安装。",
-                        installedVersion,
-                        minimumVersion
+                        installed,
+                        minimum
                     )
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            } else if let line = state.installedLine {
-                Text(line)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if isEnabled {
+            }
+        case .phase(let phase):
+            phaseStatus(phase)
+        }
+    }
+
+    /// The coordinator's own controls, shown only while the package is still
+    /// missing: presence is handled above, so a stale phase cannot contradict
+    /// the green checkmark.
+    @ViewBuilder private func phaseStatus(_ phase: DependencyInstallModel.Phase) -> some View {
+        switch phase {
+        case .idle:
+            if isEnabled {
                 Button(localized("下载并安装 %@…", title)) { install.start() }
                     .controlSize(.small)
             } else {
