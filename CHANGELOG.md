@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-alpha.8] - 2026-11-30
+
+### Added
+
+- Install FUSE-T and sshfs from the setup page ([#15](https://github.com/heruiwoniou/RemoteDrive/pull/15))
+
+### Fixed
+
+- Show an installed package instead of a stale install error ([#16](https://github.com/heruiwoniou/RemoteDrive/pull/16))
+- Wait up to 60 minutes for a manually authorized install ([#17](https://github.com/heruiwoniou/RemoteDrive/pull/17))
+
 ## [0.3.0-alpha.7] - 2026-11-30
 
 ### Added
