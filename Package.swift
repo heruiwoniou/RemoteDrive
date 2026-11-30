@@ -34,6 +34,10 @@ let package = Package(
         .testTarget(
             name: "RemoteDriveCoreTests",
             dependencies: ["RemoteDriveCore"]
+        ),
+        .testTarget(
+            name: "RemoteDriveAppTests",
+            dependencies: ["RemoteDriveApp", "RemoteDriveCore"]
         )
     ],
     swiftLanguageModes: [.v5]

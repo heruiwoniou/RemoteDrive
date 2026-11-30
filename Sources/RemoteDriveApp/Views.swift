@@ -15,6 +15,7 @@ struct SetupView: View {
             DependencyRow(
                 title: "FUSE-T",
                 detail: "无内核扩展的 FUSE 实现，安装到 /Library/Application Support/fuse-t",
+                isPresent: model.setup.fuseTInstalled,
                 installedVersion: model.setup.fuseTVersion,
                 minimumVersion: DependencyInstallation.minimumFuseTVersion,
                 needsUpgrade: model.setup.fuseTNeedsUpgrade,
@@ -23,6 +24,7 @@ struct SetupView: View {
             DependencyRow(
                 title: "sshfs",
                 detail: "sshfs 由单独的上游安装器提供，应位于 /usr/local/bin/sshfs",
+                isPresent: model.setup.sshfsInstalled,
                 installedVersion: model.setup.sshfsVersion,
                 install: model.sshfsInstall,
                 isEnabled: model.setup.fuseTInstalled
@@ -80,13 +82,22 @@ struct SetupView: View {
 private struct DependencyRow: View {
     let title: String
     let detail: String
+    /// Presence comes from the detector's own flag (directory / executable),
+    /// never from a version string: a missing receipt with a working install
+    /// must not offer a reinstall, and a stale receipt without the files must
+    /// not hide the button.
+    let isPresent: Bool
     let installedVersion: String?
     var minimumVersion: String?
     var needsUpgrade = false
     @ObservedObject var install: DependencyInstallModel
     var isEnabled = true
 
-    private var isInstalled: Bool { installedVersion != nil }
+    private var state: DependencyRowState {
+        DependencyRowState(isPresent: isPresent, version: installedVersion)
+    }
+
+    private var isInstalled: Bool { state.isInstalled }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -132,8 +143,8 @@ private struct DependencyRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            } else if isInstalled {
-                Text(localized("已安装 %@", installedVersion ?? ""))
+            } else if let line = state.installedLine {
+                Text(line)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if isEnabled {
@@ -192,6 +203,19 @@ private struct DependencyRow: View {
                 spinner(localized("等待安装完成…"))
                 Button(localized("取消")) { install.cancel() }
                     .controlSize(.small)
+            }
+        case .timedOut:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localized("安装未完成，请重新打开安装器或点「重新检测」。"))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(localized("重新打开安装器…")) { install.openInstaller() }
+                        .controlSize(.small)
+                    Button(localized("取消")) { install.cancel() }
+                        .controlSize(.small)
+                }
             }
         case .completed(let version):
             Text(localized("已安装 %@", version))

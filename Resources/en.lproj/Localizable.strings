@@ -104,6 +104,7 @@
 "重新检测" = "Check Again";
 "打开 RemoteDrive" = "Open RemoteDrive";
 "环境" = "Environment";
+"版本未知" = "Version unknown";
 "FUSE-T 版本" = "FUSE-T version";
 "sshfs 版本" = "sshfs version";
 "未安装" = "Not installed";
@@ -113,10 +114,12 @@
 "正在校验安装包…" = "Verifying the installer…";
 "已下载 %@ %@（%@）" = "Downloaded %@ %@ (%@)";
 "打开安装器…" = "Open Installer…";
+"重新打开安装器…" = "Reopen Installer…";
 "等待安装完成…" = "Waiting for the installation to finish…";
 "取消" = "Cancel";
 "重试" = "Retry";
 "已安装 %@" = "Installed %@";
+"已安装" = "Installed";
 "已安装 %@（需要 %@ 或更高版本）" = "Installed %@ (requires %@ or later)";
 "FUSE-T %@ 低于要求的 %@，请按 FUSE-T 文档卸载旧版本后重新安装。" = "FUSE-T %@ is older than the required %@. Uninstall the old version as described in the FUSE-T documentation, then install again.";
 "安装未完成，请重新打开安装器或点「重新检测」。" = "The installation did not finish. Reopen Installer or click Check Again.";

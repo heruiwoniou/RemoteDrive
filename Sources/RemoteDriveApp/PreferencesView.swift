@@ -184,15 +184,19 @@ private struct AdvancedPreferences: View {
         Form {
             Section("环境") {
                 LabeledContent("FUSE-T 版本") {
-                    Text(model.setup.fuseTVersion ?? localized("未安装"))
+                    Text(dependencyVersionText(present: model.setup.fuseTInstalled, version: model.setup.fuseTVersion))
                         .foregroundStyle(
-                            model.setup.fuseTVersion == nil ? Color.secondary : Color.primary
+                            model.setup.fuseTInstalled && model.setup.fuseTVersion != nil
+                                ? Color.primary
+                                : Color.secondary
                         )
                 }
                 LabeledContent("sshfs 版本") {
-                    Text(model.setup.sshfsVersion ?? localized("未安装"))
+                    Text(dependencyVersionText(present: model.setup.sshfsInstalled, version: model.setup.sshfsVersion))
                         .foregroundStyle(
-                            model.setup.sshfsVersion == nil ? Color.secondary : Color.primary
+                            model.setup.sshfsInstalled && model.setup.sshfsVersion != nil
+                                ? Color.primary
+                                : Color.secondary
                         )
                 }
                 if model.setup.fuseTNeedsUpgrade, let version = model.setup.fuseTVersion {

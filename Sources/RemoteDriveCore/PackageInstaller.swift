@@ -74,8 +74,9 @@ public struct PackageInstaller {
     /// Downloads the latest release, checks its size and digest, checks the
     /// Developer ID signature, and moves it to its final cache path.
     ///
-    /// Any failure removes the partial and final files: a later attempt starts
-    /// from a clean slate instead of trusting a half-written download.
+    /// Any failure removes the attempt's own partial file, and cancellation
+    /// before the move publishes nothing: a later attempt starts from a clean
+    /// slate instead of trusting a half-written download.
     public func prepare(
         progress: @Sendable (Double) -> Void
     ) async throws -> PreparedPackage {
@@ -89,7 +90,13 @@ public struct PackageInstaller {
             "\(package.cacheFilePrefix)\(release.version.raw).pkg",
             isDirectory: false
         )
-        let partialURL = finalURL.appendingPathExtension("partial")
+        // Each attempt downloads into its own partial: a cancelled or retried
+        // attempt can then only ever delete its own bytes, never the file a
+        // newer attempt is writing to the same deterministic final path.
+        let partialURL = cacheDirectory.appendingPathComponent(
+            "\(package.cacheFilePrefix)\(release.version.raw).\(UUID().uuidString).pkg.partial",
+            isDirectory: false
+        )
 
         do {
             do {
@@ -113,6 +120,11 @@ public struct PackageInstaller {
             let sha256 = try PackageVerification.sha256(ofFileAt: partialURL)
             let signature = try signatures.check(partialURL)
 
+            // Digest and signature checks are not cancellation-aware, so a
+            // quit can land while they run. Publishing a package nobody waits
+            // for any more would leave it behind with no owner.
+            try Task.checkCancellation()
+
             if fileManager.fileExists(atPath: finalURL.path) {
                 try fileManager.removeItem(at: finalURL)
             }
@@ -129,8 +141,34 @@ public struct PackageInstaller {
             )
         } catch {
             try? fileManager.removeItem(at: partialURL)
-            try? fileManager.removeItem(at: finalURL)
             throw error
+        }
+    }
+
+    /// Deletes the partial downloads this package left behind. A partial is
+    /// never handed to `Installer`, so removing one cannot abort an install.
+    public func removePartialDownloads() {
+        Self.removePartials(in: cacheDirectory, matching: package.cacheFilePrefix, fileManager: fileManager)
+    }
+
+    /// Launch-time sweep: a crash or a quit mid-download can leave a partial
+    /// in the cache, and nothing will ever read it again.
+    public static func sweepPartialDownloads(
+        cacheDirectory: URL = RemoteDrivePaths.dependencyCacheDirectory,
+        fileManager: FileManager = .default
+    ) {
+        removePartials(in: cacheDirectory, matching: "", fileManager: fileManager)
+    }
+
+    private static func removePartials(
+        in directory: URL,
+        matching prefix: String,
+        fileManager: FileManager
+    ) {
+        let names = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names
+        where name.hasPrefix(prefix) && name.hasSuffix(".pkg.partial") {
+            try? fileManager.removeItem(at: directory.appendingPathComponent(name))
         }
     }
 

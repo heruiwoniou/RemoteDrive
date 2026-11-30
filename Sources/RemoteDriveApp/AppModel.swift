@@ -169,6 +169,10 @@ final class AppModel: ObservableObject {
         startHealthLoop()
 
         Task.detached { [weak self] in
+            // A crash or a quit mid-download can leave a partial installer in
+            // the cache; nothing reads one again, and Installer never holds
+            // one, so the sweep is safe before anything else runs.
+            PackageInstaller.sweepPartialDownloads()
             // A quit helper from the previous session may still be unmounting
             // (it can take tens of seconds when DiskArbitration is involved).
             // Attaching/mounting now would race with it, so give it a bounded
@@ -185,7 +189,11 @@ final class AppModel: ObservableObject {
     }
 
     func checkSetup() async {
-        let installation = DependencyInstallation.detect()
+        // `pkgutil` is a child process with a timeout per receipt; reading it
+        // on the main actor would freeze the window on "正在检查环境…".
+        let installation = await Task.detached {
+            DependencyInstallation.detect()
+        }.value
         var volume = SparsebundleManager().isAttached()
         var volumeIssue: String?
 

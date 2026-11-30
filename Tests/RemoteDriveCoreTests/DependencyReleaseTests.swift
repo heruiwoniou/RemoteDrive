@@ -239,6 +239,26 @@ struct DependencyReleaseTests {
         #expect(request?.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("RemoteDrive/") == true)
     }
 
+    @Test func cancellationIsNotAnError() async throws {
+        let service = DependencyReleaseService { _ in
+            throw URLError(.cancelled)
+        }
+
+        await #expect(throws: CancellationError.self) {
+            try await service.latest(for: .fuseT)
+        }
+    }
+
+    @Test func taskCancellationPropagates() async throws {
+        let service = DependencyReleaseService { _ in
+            throw CancellationError()
+        }
+
+        await #expect(throws: CancellationError.self) {
+            try await service.latest(for: .fuseT)
+        }
+    }
+
     @Test func latestMapsHTTPErrors() async throws {
         let service = DependencyReleaseService { _ in
             (Data(), httpResponse(403))

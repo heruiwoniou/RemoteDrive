@@ -2,6 +2,15 @@ import AppKit
 import Combine
 import RemoteDriveCore
 
+/// The part of `PackageInstaller` the coordinator uses. Injecting it lets the
+/// coordinator tests drive every phase without network access.
+protocol DependencyPreparing: Sendable {
+    func prepare(progress: @Sendable (Double) -> Void) async throws -> PreparedPackage
+    func removePartialDownloads()
+}
+
+extension PackageInstaller: DependencyPreparing {}
+
 /// Drives one package from "not installed" to "installed", keeping the UI's
 /// phase in one place.
 ///
@@ -17,6 +26,9 @@ final class DependencyInstallModel: ObservableObject {
         case verifying
         case ready
         case waiting
+        /// The installer window closed without installing; the verified
+        /// package is kept so "重新打开安装器" costs no second download.
+        case timedOut
         case completed(String)
         case failed(String)
     }
@@ -27,8 +39,17 @@ final class DependencyInstallModel: ObservableObject {
     @Published private(set) var preparedVersion: String?
     @Published private(set) var preparedByteCount: Int64?
 
-    private let installer: PackageInstaller
+    private let installer: any DependencyPreparing
     private let onInstalled: @MainActor () -> Void
+    private let detect: @Sendable () -> DependencyInstallation
+    private let openPackage: @MainActor (URL) -> Bool
+    private let pollInterval: Duration
+    private let pollDeadline: Duration
+
+    /// Fences one attempt. `cancel()` and `shutdown()` replace it, so a late
+    /// continuation from the abandoned attempt (progress, adoption, failure,
+    /// epilogue) is ignored instead of clobbering the current attempt.
+    private var attemptID = UUID()
     private var prepareTask: Task<Void, Never>?
     private var workTask: Task<PreparedPackage, Error>?
     private var pollTask: Task<Void, Never>?
@@ -36,11 +57,23 @@ final class DependencyInstallModel: ObservableObject {
 
     init(
         package: DependencyPackage,
-        installer: PackageInstaller,
+        installer: any DependencyPreparing,
+        detect: @escaping @Sendable () -> DependencyInstallation = {
+            DependencyInstallation.detect()
+        },
+        openPackage: @escaping @MainActor (URL) -> Bool = {
+            NSWorkspace.shared.open($0)
+        },
+        pollInterval: Duration = .seconds(2),
+        pollDeadline: Duration = .seconds(15 * 60),
         onInstalled: @escaping @MainActor () -> Void
     ) {
         self.package = package
         self.installer = installer
+        self.detect = detect
+        self.openPackage = openPackage
+        self.pollInterval = pollInterval
+        self.pollDeadline = pollDeadline
         self.onInstalled = onInstalled
     }
 
@@ -48,12 +81,11 @@ final class DependencyInstallModel: ObservableObject {
 
     func start() {
         guard prepareTask == nil, pollTask == nil else { return }
-        prepared = nil
-        signatureDescription = nil
-        preparedVersion = nil
-        preparedByteCount = nil
+        resetPrepared()
         phase = .checking
 
+        let attempt = UUID()
+        attemptID = attempt
         let installer = self.installer
         let (progress, continuation) = AsyncStream<Double>.makeStream()
         let work = Task.detached { () -> PreparedPackage in
@@ -65,31 +97,32 @@ final class DependencyInstallModel: ObservableObject {
         workTask = work
         prepareTask = Task { [weak self] in
             for await value in progress {
-                self?.report(progress: value)
+                self?.report(progress: value, attempt: attempt)
             }
             do {
                 let value = try await work.value
-                self?.handlePrepared(value)
+                self?.handlePrepared(value, attempt: attempt)
             } catch is CancellationError {
-                self?.phase = .idle
+                self?.setPhase(.idle, attempt: attempt)
             } catch {
-                if let self {
-                    self.phase = .failed(
+                guard let self else { return }
+                self.setPhase(
+                    .failed(
                         localized(
                             "无法准备 %@：%@",
                             self.package.displayName,
                             String(describing: error)
                         )
-                    )
-                }
+                    ),
+                    attempt: attempt
+                )
             }
-            self?.prepareTask = nil
-            self?.workTask = nil
+            self?.clearAttempt(attempt)
         }
     }
 
-    private func report(progress value: Double) {
-        guard prepareTask != nil else { return }
+    private func report(progress value: Double, attempt: UUID) {
+        guard attempt == attemptID else { return }
         if value >= 1 {
             phase = .verifying
             return
@@ -98,10 +131,10 @@ final class DependencyInstallModel: ObservableObject {
         phase = .downloading(rounded)
     }
 
-    private func handlePrepared(_ value: PreparedPackage) {
-        // `prepareTask == nil` means `cancel()` ran while the download was
-        // finishing: the package must not outlive the attempt.
-        guard prepareTask != nil else {
+    private func handlePrepared(_ value: PreparedPackage, attempt: UUID) {
+        // A stale attempt (cancelled while the download was finishing) must
+        // not publish its package; delete the file nobody will install.
+        guard attempt == attemptID else {
             try? FileManager.default.removeItem(at: value.fileURL)
             return
         }
@@ -112,11 +145,25 @@ final class DependencyInstallModel: ObservableObject {
         phase = .ready
     }
 
+    /// Only the current attempt may set a phase or clear the handles.
+    private func setPhase(_ newPhase: Phase, attempt: UUID) {
+        guard attempt == attemptID else { return }
+        phase = newPhase
+    }
+
+    private func clearAttempt(_ attempt: UUID) {
+        guard attempt == attemptID else { return }
+        prepareTask = nil
+        workTask = nil
+    }
+
     // MARK: - Installer handoff
 
+    /// Opens the verified package in `Installer`, also after a timeout — the
+    /// package is still on disk for exactly this purpose.
     func openInstaller() {
-        guard case .ready = phase, let prepared else { return }
-        guard NSWorkspace.shared.open(prepared.fileURL) else {
+        guard phase == .ready || phase == .timedOut, let prepared else { return }
+        guard openPackage(prepared.fileURL) else {
             phase = .failed(localized("无法打开安装器，安装包可能已被移走"))
             return
         }
@@ -127,15 +174,16 @@ final class DependencyInstallModel: ObservableObject {
     private func startPolling(version: AppVersion) {
         pollTask?.cancel()
         let package = self.package
+        let detect = self.detect
+        let interval = pollInterval
+        let deadline = pollDeadline
         pollTask = Task { [weak self] in
-            let deadline = ContinuousClock.now + .seconds(15 * 60)
-            while ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .seconds(2))
+            let end = ContinuousClock.now + deadline
+            while ContinuousClock.now < end {
+                try? await Task.sleep(for: interval)
                 if Task.isCancelled { return }
                 // pkgutil is a child process; keep it off the main thread.
-                let installed = await Task.detached {
-                    DependencyInstallation.detect()
-                }.value
+                let installed = await Task.detached { detect() }.value
                 guard installed.satisfies(package, version: version) else { continue }
                 guard let self, !Task.isCancelled else { return }
                 self.pollTask = nil
@@ -146,24 +194,19 @@ final class DependencyInstallModel: ObservableObject {
             }
             guard let self, !Task.isCancelled else { return }
             self.pollTask = nil
-            self.phase = .failed(localized("安装未完成，请重新打开安装器或点「重新检测」。"))
+            self.phase = .timedOut
         }
     }
 
     // MARK: - Cancellation
 
     func cancel() {
-        prepareTask?.cancel()
-        prepareTask = nil
-        workTask?.cancel()
-        workTask = nil
+        fence()
         pollTask?.cancel()
         pollTask = nil
         discardPreparedFile()
         prepared = nil
-        signatureDescription = nil
-        preparedVersion = nil
-        preparedByteCount = nil
+        resetPrepared()
         phase = .idle
     }
 
@@ -174,14 +217,30 @@ final class DependencyInstallModel: ObservableObject {
 
     /// Called on quit: stop work, but leave the published state alone.
     func shutdown() {
+        fence()
+        pollTask?.cancel()
+        pollTask = nil
+        // A partial file is never handed to `Installer`, so removing it cannot
+        // abort an install; leaving one behind would only survive until the
+        // next launch sweep.
+        installer.removePartialDownloads()
+        discardPreparedFile()
+        prepared = nil
+    }
+
+    /// Stops the current attempt without publishing anything new.
+    private func fence() {
+        attemptID = UUID()
         prepareTask?.cancel()
         prepareTask = nil
         workTask?.cancel()
         workTask = nil
-        pollTask?.cancel()
-        pollTask = nil
-        discardPreparedFile()
-        prepared = nil
+    }
+
+    private func resetPrepared() {
+        signatureDescription = nil
+        preparedVersion = nil
+        preparedByteCount = nil
     }
 
     /// While `.waiting`, `Installer` is reading the package; deleting it would

@@ -249,18 +249,25 @@ public struct DependencyReleaseService {
     // MARK: - Transport
 
     /// Same shape as `UpdateChecker`: an idempotent metadata request is retried
-    /// on transient transport failures, never on an HTTP status.
+    /// on transient transport failures, never on an HTTP status. Cancellation
+    /// is not a failure: it leaves `latest` as a `CancellationError` so the
+    /// caller can return to idle instead of showing an error.
     private func fetchWithRetry(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         var attempt = 0
         while true {
+            try Task.checkCancellation()
             attempt += 1
             do {
                 return try await fetch(request)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
             } catch let error as URLError where Self.isTransient(error) {
                 guard attempt < Self.maxAttempts else {
                     throw DependencyReleaseError.requestFailed(error.localizedDescription)
                 }
-                try? await Task.sleep(for: retryDelay * attempt)
+                try await Task.sleep(for: retryDelay * attempt)
             } catch {
                 throw DependencyReleaseError.requestFailed(
                     (error as? URLError)?.localizedDescription ?? error.localizedDescription

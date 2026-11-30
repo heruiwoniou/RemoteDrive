@@ -183,6 +183,91 @@ struct PackageInstallerTests {
         #expect(cacheContents(directory) == ["fuse-t-installer-1.2.9.pkg"])
     }
 
+    @Test func cancellationBeforePublishLeavesNoPackage() async throws {
+        let bytes = Data("fuse-t installer payload".utf8)
+        let directory = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let gate = Gate()
+        let installer = makeInstaller(
+            package: .fuseT,
+            release: releaseJSON(
+                tag: "v1.2.9",
+                package: .fuseT,
+                assetName: "fuse-t-macos-installer-1.2.9.pkg",
+                size: Int64(bytes.count),
+                digest: hexDigest(bytes)
+            ),
+            downloader: FakeDownloader(outcome: .writeThenWait(bytes, gate)),
+            cacheDirectory: directory
+        )
+
+        let task = Task { try await installer.prepare(progress: { _ in }) }
+        // Wait until the download has written its partial and is parked.
+        var spins = 0
+        while cacheContents(directory).isEmpty, spins < 500 {
+            try await Task.sleep(for: .milliseconds(10))
+            spins += 1
+        }
+        task.cancel()
+        await gate.open()
+
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(cacheContents(directory).isEmpty)
+    }
+
+    @Test func removePartialDownloadsDeletesOnlyItsOwnPartials() throws {
+        let directory = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let leftovers = [
+            "fuse-t-installer-1.2.9.pkg.partial",
+            "fuse-t-installer-1.2.8.9E2F.pkg.partial",
+            "fuse-t-installer-1.2.9.pkg",
+            "sshfs-installer-1.0.2.pkg.partial",
+            "notes.txt"
+        ]
+        for name in leftovers {
+            try Data("x".utf8).write(to: directory.appendingPathComponent(name))
+        }
+        let installer = makeInstaller(
+            package: .fuseT,
+            release: releaseJSON(
+                tag: "v1.2.9",
+                package: .fuseT,
+                assetName: "fuse-t-macos-installer-1.2.9.pkg",
+                size: 1,
+                digest: nil
+            ),
+            downloader: FakeDownloader(outcome: .write(Data())),
+            cacheDirectory: directory
+        )
+
+        installer.removePartialDownloads()
+
+        #expect(
+            cacheContents(directory) == [
+                "fuse-t-installer-1.2.9.pkg",
+                "notes.txt",
+                "sshfs-installer-1.0.2.pkg.partial"
+            ]
+        )
+    }
+
+    @Test func sweepRemovesEveryPartial() throws {
+        let directory = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for name in [
+            "fuse-t-installer-1.2.9.pkg.partial",
+            "sshfs-installer-1.0.2.A1B2.pkg.partial",
+            "sshfs-installer-1.0.2.pkg"
+        ] {
+            try Data("x".utf8).write(to: directory.appendingPathComponent(name))
+        }
+
+        PackageInstaller.sweepPartialDownloads(cacheDirectory: directory)
+
+        #expect(cacheContents(directory) == ["sshfs-installer-1.0.2.pkg"])
+    }
+
     // MARK: - Fixtures
 
     private func makeInstaller(
@@ -252,14 +337,31 @@ struct PackageInstallerTests {
     }
 }
 
+private actor Gate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}
+
 private struct FakeDownloader: PackageDownloading {
     enum Failure: Sendable {
         case transport
         case cancelled
     }
 
-    enum Outcome: Sendable {
+    enum Outcome {
         case write(Data)
+        case writeThenWait(Data, Gate)
         case partialThenFail(Data, Failure)
     }
 
@@ -275,6 +377,12 @@ private struct FakeDownloader: PackageDownloading {
         case let .write(data):
             try data.write(to: destination)
             progress(1)
+        case let .writeThenWait(data, gate):
+            try data.write(to: destination)
+            progress(0.5)
+            // Cancellation must not abort this step: the point is that the
+            // surrounding task is cancelled while the download is finishing.
+            await gate.wait()
         case let .partialThenFail(data, failure):
             try data.write(to: destination)
             progress(0.5)
