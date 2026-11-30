@@ -99,4 +99,70 @@ struct DependencyInstallationTests {
         #expect(install.sshfsVersion == nil)
         #expect(install.fuseTNeedsUpgrade == false)
     }
+
+    // MARK: - Satisfaction
+
+    @Test func fuseTSatisfiedOnlyAtOrAboveVersion() {
+        let install = DependencyInstallation.make(
+            receipts: [
+                PackageReceipt(identifier: "org.fuse-t.core.1.2.9", version: "1.2.9")
+            ],
+            fuseTDirectoryExists: true,
+            sshfsExecutable: true
+        )
+
+        #expect(install.satisfies(.fuseT, version: AppVersion("1.2.9")!))
+        #expect(install.satisfies(.fuseT, version: AppVersion("1.2.8")!))
+        #expect(install.satisfies(.fuseT, version: AppVersion("1.2.10")!) == false)
+        #expect(install.satisfies(.fuseT, version: AppVersion("1.3.0")!) == false)
+    }
+
+    @Test func fuseTWithUnparsedVersionIsNotSatisfied() {
+        let install = DependencyInstallation.make(
+            receipts: [
+                PackageReceipt(identifier: "org.fuse-t.core.1.2.x", version: "1.2.x")
+            ],
+            fuseTDirectoryExists: true,
+            sshfsExecutable: true
+        )
+
+        #expect(install.satisfies(.fuseT, version: AppVersion("1.2.9")!) == false)
+    }
+
+    @Test func fuseTNotInstalledIsNotSatisfied() {
+        let install = DependencyInstallation.make(
+            receipts: [
+                PackageReceipt(identifier: "org.fuse-t.core.1.2.9", version: "1.2.9")
+            ],
+            fuseTDirectoryExists: false,
+            sshfsExecutable: true
+        )
+
+        #expect(install.satisfies(.fuseT, version: AppVersion("1.2.9")!) == false)
+    }
+
+    @Test func sshfsSatisfiedByExecutableWithOrWithoutReceipt() {
+        let required = AppVersion("1.0.2")!
+        let withReceipt = DependencyInstallation.make(
+            receipts: [
+                PackageReceipt(identifier: "org.sshfs.1.0.2", version: "1.0.2")
+            ],
+            fuseTDirectoryExists: true,
+            sshfsExecutable: true
+        )
+        let withoutReceipt = DependencyInstallation.make(
+            receipts: [],
+            fuseTDirectoryExists: true,
+            sshfsExecutable: true
+        )
+        let missing = DependencyInstallation.make(
+            receipts: [],
+            fuseTDirectoryExists: true,
+            sshfsExecutable: false
+        )
+
+        #expect(withReceipt.satisfies(.sshfs, version: required))
+        #expect(withoutReceipt.satisfies(.sshfs, version: required))
+        #expect(missing.satisfies(.sshfs, version: required) == false)
+    }
 }

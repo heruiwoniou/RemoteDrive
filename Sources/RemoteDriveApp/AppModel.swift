@@ -112,6 +112,36 @@ final class AppModel: ObservableObject {
 
     private init() {}
 
+    /// Guided install coordinators. Built lazily so a machine that already has
+    /// both packages never touches the network or the cache.
+    lazy var fuseTInstall = DependencyInstallModel(
+        package: .fuseT,
+        installer: PackageInstaller(
+            package: .fuseT,
+            releases: DependencyReleaseService(),
+            downloader: URLSessionPackageDownloader(),
+            signatures: PkgutilSignatureChecker()
+        ),
+        onInstalled: { [weak self] in
+            guard let self else { return }
+            Task { await self.afterDependencyInstall() }
+        }
+    )
+
+    lazy var sshfsInstall = DependencyInstallModel(
+        package: .sshfs,
+        installer: PackageInstaller(
+            package: .sshfs,
+            releases: DependencyReleaseService(),
+            downloader: URLSessionPackageDownloader(),
+            signatures: PkgutilSignatureChecker()
+        ),
+        onInstalled: { [weak self] in
+            guard let self else { return }
+            Task { await self.afterDependencyInstall() }
+        }
+    )
+
     // MARK: - Lifecycle
 
     func start() {
@@ -196,6 +226,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A dependency install just finished: re-read the machine and let the
+    /// autoConnect connections mount without another click.
+    private func afterDependencyInstall() async {
+        await checkSetup()
+        await autoConnect()
+    }
+
     /// Called from the app delegate on quit. Stops in-flight work, kills sshfs
     /// while the app is still alive, then hands the rest (volume detach,
     /// leftover mounts and state) to a detached `remotedrive-unmount` process.
@@ -210,6 +247,8 @@ final class AppModel: ObservableObject {
             didShutdown = true
             healthTask?.cancel()
             healthTask = nil
+            fuseTInstall.shutdown()
+            sshfsInstall.shutdown()
             reachability.stop()
             for state in retries.values {
                 state.task?.cancel()

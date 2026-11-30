@@ -35,6 +35,11 @@ public enum PackageInstallError: Error, Equatable, CustomStringConvertible {
     }
 }
 
+/// `FileManager` is documented as thread-safe for the operations used here
+/// (create, move, remove), and every other dependency is `Sendable`, so the
+/// installer can be handed to a background task as-is.
+extension PackageInstaller: @unchecked Sendable {}
+
 /// Fetches, verifies, and stages an upstream installer.
 ///
 /// Nothing here runs with privileges: the prepared `.pkg` is handed to
