@@ -20,6 +20,8 @@ Finder → Locations
 Only one volume appears in Finder; each connection is a subdirectory. The
 sub-mounts use `nobrowse`, so they never show up as separate volumes.
 
+![The RemoteDrive main window](docs/images/main-window.png)
+
 > **Status: developer preview (0.3.0-alpha).** The app is usable day to day,
 > but builds are ad-hoc signed and not notarized yet. See
 > [Known limitations](#known-limitations).
@@ -42,6 +44,11 @@ sub-mounts use `nobrowse`, so they never show up as separate volumes.
 - Update check: a daily GitHub Releases lookup (can be turned off) and a
   **Check for Updates** menu item that opens the release page.
 - Universal build for Apple silicon and Intel.
+
+The menu-bar menu mirrors the main window: connect or disconnect any
+connection, open the volume in Finder, and reach Settings and the update check.
+
+<img src="docs/images/menu-bar.png" width="306" alt="The RemoteDrive menu-bar menu">
 
 ## Requirements
 
