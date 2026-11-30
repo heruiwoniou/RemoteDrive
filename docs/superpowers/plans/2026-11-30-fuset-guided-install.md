@@ -508,7 +508,7 @@
 **Files:** none.
 
 - [ ] **Step 1: Automated checks on `macvm.host`** — build and install the app; confirm Preferences shows `FUSE-T 1.2.9` and `sshfs 1.0.2`; with both installed, the setup page is skipped. Exercise the download path with a temporary build that reports the packages as missing (environment override or a stub) only if it does not touch system state; otherwise rely on unit tests for that branch.
-- [ ] **Step 2: Installer checks** — open a downloaded package and confirm the upstream "Previous Installation Detected" block (Continue disabled), validating that upgrades stay manual; close Installer and confirm the coordinator times out/retries rather than reporting success.
+- [ ] **Step 2: Installer checks** — open a downloaded package and confirm the upstream "Previous Installation Detected" alert (Continue enables only after acknowledging, and Installer then removes the old version), validating that upgrades stay on the manual route; close Installer and confirm the coordinator times out/retries rather than reporting success.
 - [ ] **Step 3: Manual acceptance (needs the user)** — uninstall FUSE-T/sshfs in the VM, run the guided flow, and confirm both installs complete and the volume attaches. Record the result in the PR.
 - [ ] **Step 4: Quit/cleanup** — quit during a download once; verify no `.partial`/`.pkg` remains and no mounts/state are left.
 - [ ] **Step 5: Commit, push, open the PR** with `type/feature`, English body, no signature; ensure CI (including the label check) is green.

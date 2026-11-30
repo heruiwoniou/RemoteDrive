@@ -137,9 +137,8 @@ public struct DependencyInstallation: Equatable, Sendable {
 
     /// Whether the machine now runs at least `version` of a freshly installed
     /// package. Used by the post-install poll: FUSE-T is compared by version,
-    /// while sshfs is satisfied by its executable because upstream's installer
-    /// refuses to replace an existing installation, so presence is the only
-    /// state it can reach.
+    /// while sshfs is satisfied by its executable — the guided flow only
+    /// installs it when missing, so presence is the state it can reach.
     public func satisfies(_ package: DependencyPackage, version: AppVersion) -> Bool {
         switch package {
         case .fuseT:

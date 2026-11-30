@@ -124,6 +124,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Localization (Chinese) | `AppleLanguages -array zh-Hans` + relaunch: the same tree shows "添加连接"/"在 Finder 中打开"/"全部断开"/"全部连接"/"复制诊断信息"/"设置", so the Chinese table is selected for a Chinese system and the English one for an English system |
 | Cancel an in-progress connection | start `slowtest` (an ssh-config alias pointing at an unreachable host): the row shows "Cancelling…"/"Connecting…" and its button becomes "Cancel Connection"; clicking it returns `AXPress succeeded`, the row returns to "Not connected", `pgrep` finds no ssh/sshfs for that host, and no `slowtest.*` run state or mount point is left; loopback and home.host stay mounted |
 | Dead mount-point probe | after rapid quit/relaunch rounds, loopback stayed at "Preparing disk image…" forever: a thread sample showed `MountEngine.mount → FileManager.contentsOfDirectory → open` blocked in the kernel even though `mount` no longer listed the path. `rmdir` on the same directory returned 0 immediately and removed it. After switching the check to `MountPointProbe` (bounded `rmdir`, recreate), the next launch mounted both autoConnect connections again; `swift test` covers empty/missing/non-empty/file/.DS_Store cases |
+| Guided install (VM, 2026-11-30) | with FUSE-T 1.2.9 and sshfs 1.0.2 installed, the setup page is skipped and Preferences → 高级 shows "FUSE-T version 1.2.9" / "sshfs version 1.0.2". A temporary build (forced-missing detection via an env hook, reverted before commit) showed both rows: FUSE-T with "Download and Install FUSE-T…", sshfs disabled with "Install FUSE-T first". Pressing the button fetched the latest release, downloaded the real 25,715,679-byte package, and reached "Downloaded FUSE-T 1.2.9 (26.7 MB)" with "Developer ID Installer: alex fishman (6DY7Z4SVDZ)"; the cache held `fuse-t-installer-1.2.9.pkg` and no `.partial`. "Open Installer…" moved to "Waiting for the installation to finish…" while Installer showed "Previous Installation Detected"; Cancel returned the row to idle. Quitting during a second download left the cache empty (no `.partial`, no `.pkg`), and `Scripts/vm-quit-test.sh 2` passed 2/2 (fast exits, no sub-mounts, volume detached, empty run directory). A full missing→installed round still needs a human to uninstall both packages and authorize Installer |
 
 Parts not yet automated: the menu-bar status item menu (still has no name in AX, see §5.4), visual
 confirmation of the Finder "位置" ("Locations") sidebar (the macOS 26 Finder window AX tree no longer
@@ -805,7 +806,7 @@ the app right away and `remotedrive-unmount` detaches the volume and empties the
 that run because the kernel kept a dead mount busy; the normal quit path is unchanged). Do not replace
 this with a main-queue `DispatchSource` or a polling timer.
 
-### 5.23 Guided install: FUSE-T and sshfs are two packages, and upstream blocks upgrades
+### 5.23 Guided install: FUSE-T and sshfs are two packages, and a reinstall removes the old one
 
 **Problem**: it is tempting to treat "FUSE-T" as one installer, but the FUSE-T 1.2.9 package
 (25.7 MB) installs only `/Library/Application Support/fuse-t` and the FUSE-T helper; `sshfs` is a
@@ -814,10 +815,11 @@ is installed. The installer receipt identifiers are version-suffixed (`org.fuse-
 `org.fuse-t.fskit.1.2.9`, `org.sshfs.1.0.2`), and an upgrade can leave the older receipt behind, so
 "the first receipt that matches" reports a stale version. GitHub's release metadata publishes a
 `sha256:` digest for the FUSE-T asset but none for sshfs. Both packages are signed by Developer ID
-Installer "alex fishman (6DY7Z4SVDZ)" and notarized, but their `installCheck()` scripts refuse to run
-when the package is already installed: opening the FUSE-T 1.2.9 package on a machine that has 1.2.9
-shows "Previous Installation Detected" with Continue disabled. That makes in-place upgrades a dead
-end, so the guided install may only offer a package the machine does not have.
+Installer "alex fishman (6DY7Z4SVDZ)" and notarized. Reopening an installer for software that is
+already present shows "Previous Installation Detected": Continue is disabled until the alert is
+acknowledged, and the installer then removes the previous installation before installing. That
+makes a reinstall destructive, so the guided flow only offers a package the machine does not have
+and leaves upgrades to the user.
 
 **Solution**: `DependencyInstallation` reads `pkgutil --pkgs`, keeps only `org.fuse-t.core.*` and
 `org.sshfs*` receipts, asks `--pkg-info` for each version, and selects the highest parseable one
@@ -832,8 +834,8 @@ and a `Developer ID Installer:` identity, extracts the team from the last parent
 `DependencyInstallModel` open the file with `NSWorkspace`, and `Installer` — not the app — asks for
 the administrator password. The app polls `DependencyInstallation.detect()` every 2 seconds for up
 to 15 minutes and refreshes the setup status when the receipt appears; sshfs counts as installed as
-soon as `/usr/local/bin/sshfs` is executable, because its package cannot replace an existing copy
-anyway. The manual download link stays on the page as the offline path.
+soon as `/usr/local/bin/sshfs` is executable, which is the only state the guided flow can leave it
+in. The manual download link stays on the page as the offline path.
 
 The downloader writes `<cache>/<prefix><version>.pkg.partial` and moves it to the final name only
 after both checks pass; every failure or cancellation removes it, so a later attempt never trusts a

@@ -11,10 +11,12 @@ The first draft assumed one package and an upgrade path. Checking the real
 
 - The FUSE-T package does **not** contain `sshfs`. `sshfs` is a separate
   release (`macos-fuse-t/sshfs` 1.0.2, 844 KB); a fresh machine needs both.
-- Both installers ship an `installCheck()` that refuses to run when the
-  software is already installed ("Previous Installation Detected", Continue
-  disabled). In-place upgrading is not possible through the official
-  package, so this design does not automate upgrades.
+- Both installers ship an `installCheck()` that shows "Previous Installation
+  Detected" when the software is already installed. Acknowledging the alert
+  enables Continue, and the installer then removes the previous installation
+  before installing. The guided flow still installs only what is missing, so
+  the app never silently replaces a working installation; upgrades stay a
+  manual decision.
 - GitHub redirects release downloads to
   `release-assets.githubusercontent.com`, not `objects.githubusercontent.com`.
 
@@ -249,10 +251,11 @@ Network-free swift-testing coverage:
   skipped and Preferences shows both versions; the download flow reaches
   "ready" and opens Installer (then cancel); opening a package while the
   software is installed shows the upstream "Previous Installation Detected"
-  block, confirming why upgrades are manual; quitting during a download
-  leaves no partial file. A full missing→installed round needs a human to
-  uninstall the old packages first and authorize Installer; it is called out
-  as a manual acceptance step.
+  alert (Continue enables after acknowledging and Installer removes the old
+  version first), which is why upgrades stay on the manual route; quitting
+  during a download leaves no partial file. A full missing→installed round
+  needs a human to uninstall the old packages first and authorize Installer;
+  it is called out as a manual acceptance step.
 
 ## Left to the builder
 
