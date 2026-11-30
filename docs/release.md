@@ -160,13 +160,16 @@ it is idempotent, and `--check` verifies the body without changing it.
 
 ## 6. Stable releases (Phase 4)
 
-**Currently blocked**: there is no Developer ID Application certificate, which
-requires an Apple Developer Program membership. Until one is available every
-build stays ad-hoc signed, macOS asks the user to allow each download, and the
-0.x line remains a developer preview. Notarization and Sparkle in-place updates
-need the certificate; the scripts below are ready for when it exists. Once it
-does, also drop the ad-hoc sentence from the update alert and remove
-`First Launch.txt` from the DMG.
+**Deferred (decision, 2026-11-30)**: there is no Developer ID Application
+certificate, which requires an Apple Developer Program membership, and the
+project is not pursuing one for now. Every build stays ad-hoc signed, macOS asks
+the user to allow the download, and the 0.x line remains a developer preview
+(the DMG's `First Launch.txt` and the release preamble say so). Notarization and
+Sparkle in-place updates are therefore out of scope; the scripts below stay
+ready for whenever the step is picked up. Dependencies are never bundled: the
+guided install opens the official FUSE-T and sshfs packages instead of
+redistributing them, which keeps FUSE-T's commercial-redistribution term and
+sshfs's GPL-2 out of this DMG (`THIRD_PARTY_NOTICES.md`).
 
 Before a 1.0 build:
 
@@ -187,8 +190,10 @@ Before a 1.0 build:
 - Add the certificate and Apple ID credentials as repository secrets and extend
   `release.yml` to sign and notarize; until then the workflow publishes ad-hoc
   signed builds.
-- Consider Sparkle 2 for updates and a PKG that installs FUSE-T (subject to its
-  commercial license). Sparkle can only replace an app whose signing identity is
-  stable across versions; switch the current "opens the release page" update
-  check to Sparkle once Developer ID signing is in place.
-- Re-test on Intel hardware; CI only proves that the slice builds.
+- Consider Sparkle 2 for updates once Developer ID signing is in place. Sparkle
+  can only replace an app whose signing identity is stable across versions;
+  until then the update check keeps opening the release page. A PKG that installs
+  FUSE-T is not planned (decision, 2026-11-30): the guided install keeps both
+  dependencies user-installed.
+- Intel hardware and older macOS releases are covered by user feedback; CI only
+  proves that the slice builds.
