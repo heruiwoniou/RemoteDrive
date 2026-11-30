@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-alpha.7] - 2026-11-30
+
+### Added
+
+- Ship an app icon that matches the menu-bar symbol ([#11](https://github.com/heruiwoniou/RemoteDrive/pull/11))
+
+### Fixed
+
+- Retry a transient network failure when checking for updates ([#10](https://github.com/heruiwoniou/RemoteDrive/pull/10))
+- Show the app icon at full size in Finder ([#14](https://github.com/heruiwoniou/RemoteDrive/pull/14))
+
 ## [0.3.0-alpha.6] - 2026-11-29
 
 ### Fixed
