@@ -159,7 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.contentView = NSHostingView(
                 rootView: PreferencesView(
                     preferences: PreferencesModel.shared,
-                    loginItem: LoginItem.shared
+                    loginItem: LoginItem.shared,
+                    model: AppModel.shared
                 )
             )
             window.center()

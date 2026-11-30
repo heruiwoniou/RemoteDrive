@@ -9,6 +9,7 @@ import SwiftUI
 struct PreferencesView: View {
     @ObservedObject var preferences: PreferencesModel
     @ObservedObject var loginItem: LoginItem
+    @ObservedObject var model: AppModel
 
     var body: some View {
         TabView {
@@ -16,7 +17,7 @@ struct PreferencesView: View {
                 .tabItem { Label("通用", systemImage: "gearshape") }
             NewConnectionPreferences(preferences: preferences)
                 .tabItem { Label("新建连接", systemImage: "plus.circle") }
-            AdvancedPreferences(preferences: preferences)
+            AdvancedPreferences(preferences: preferences, model: model)
                 .tabItem { Label("高级", systemImage: "wrench.and.screwdriver") }
         }
         .padding(16)
@@ -176,10 +177,45 @@ private struct NewConnectionPreferences: View {
 
 private struct AdvancedPreferences: View {
     @ObservedObject var preferences: PreferencesModel
+    @ObservedObject var model: AppModel
     @State private var confirmingReset = false
 
     var body: some View {
         Form {
+            Section("环境") {
+                LabeledContent("FUSE-T 版本") {
+                    Text(dependencyVersionText(present: model.setup.fuseTInstalled, version: model.setup.fuseTVersion))
+                        .foregroundStyle(
+                            model.setup.fuseTInstalled && model.setup.fuseTVersion != nil
+                                ? Color.primary
+                                : Color.secondary
+                        )
+                }
+                LabeledContent("sshfs 版本") {
+                    Text(dependencyVersionText(present: model.setup.sshfsInstalled, version: model.setup.sshfsVersion))
+                        .foregroundStyle(
+                            model.setup.sshfsInstalled && model.setup.sshfsVersion != nil
+                                ? Color.primary
+                                : Color.secondary
+                        )
+                }
+                if model.setup.fuseTNeedsUpgrade, let version = model.setup.fuseTVersion {
+                    Text(
+                        localized(
+                            "FUSE-T %@ 低于要求的 %@，请按 FUSE-T 文档卸载旧版本后重新安装。",
+                            version,
+                            DependencyInstallation.minimumFuseTVersion
+                        )
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("重新检测") {
+                    Task { await model.checkSetup() }
+                }
+            }
+
             Section {
                 Button("打开日志文件夹") {
                     open(RemoteDrivePaths.logsDirectory)

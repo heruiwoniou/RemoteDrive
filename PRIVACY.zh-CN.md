@@ -29,13 +29,21 @@ RemoteDrive 只连接：
 
 - 你配置的 SSH 主机（通过系统 `ssh` 与 FUSE-T 的 `sshfs`）；
 - 你选择的 `~/.ssh/config` 别名；
-- 检查更新时的 GitHub Releases API（`api.github.com`）。
+- 检查更新时的 GitHub Releases API（`api.github.com`），以及设置页查询
+  FUSE-T/sshfs 最新安装器时；
+- GitHub 下载重定向到的主机（`github.com`、
+  `release-assets.githubusercontent.com`、`objects.githubusercontent.com`），
+  仅在你点击设置页的**下载并安装**时。
 
 启用自动检查更新（默认开启）时每天最多请求一次；手动点“检查更新…”时也会请求。
 请求只带一个包含版本号的 `User-Agent` 和你的 IP 地址（任何 HTTPS 请求 GitHub 都能
 看到 IP）。请求不包含账号、设备标识、连接信息或使用数据。响应只包含发布标签和
 页面链接；RemoteDrive 会在浏览器中打开发布页，从不自行下载或安装更新。可在
 “设置 → 通用”中关闭自动检查。
+
+引导安装只在你主动点击时下载官方安装器。请求同样只带 `User-Agent` 和 IP 地址，
+不包含其他内容；RemoteDrive 不会把安装包上传到任何地方，只会交给 Apple 的
+“安装器”运行，由它询问管理员密码。
 
 当前版本没有其他对外流量。
 

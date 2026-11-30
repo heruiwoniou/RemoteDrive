@@ -55,7 +55,10 @@ struct SecretPrompt: Identifiable {
 
 struct SetupStatus {
     var fuseTInstalled = false
+    var fuseTVersion: String?
+    var fuseTNeedsUpgrade = false
     var sshfsInstalled = false
+    var sshfsVersion: String?
     var volumeReady = false
     var volumeIssue: String?
     var checked = false
@@ -109,6 +112,36 @@ final class AppModel: ObservableObject {
 
     private init() {}
 
+    /// Guided install coordinators. Built lazily so a machine that already has
+    /// both packages never touches the network or the cache.
+    lazy var fuseTInstall = DependencyInstallModel(
+        package: .fuseT,
+        installer: PackageInstaller(
+            package: .fuseT,
+            releases: DependencyReleaseService(),
+            downloader: URLSessionPackageDownloader(),
+            signatures: PkgutilSignatureChecker()
+        ),
+        onInstalled: { [weak self] in
+            guard let self else { return }
+            Task { await self.afterDependencyInstall() }
+        }
+    )
+
+    lazy var sshfsInstall = DependencyInstallModel(
+        package: .sshfs,
+        installer: PackageInstaller(
+            package: .sshfs,
+            releases: DependencyReleaseService(),
+            downloader: URLSessionPackageDownloader(),
+            signatures: PkgutilSignatureChecker()
+        ),
+        onInstalled: { [weak self] in
+            guard let self else { return }
+            Task { await self.afterDependencyInstall() }
+        }
+    )
+
     // MARK: - Lifecycle
 
     func start() {
@@ -136,6 +169,10 @@ final class AppModel: ObservableObject {
         startHealthLoop()
 
         Task.detached { [weak self] in
+            // A crash or a quit mid-download can leave a partial installer in
+            // the cache; nothing reads one again, and Installer never holds
+            // one, so the sweep is safe before anything else runs.
+            PackageInstaller.sweepPartialDownloads()
             // A quit helper from the previous session may still be unmounting
             // (it can take tens of seconds when DiskArbitration is involved).
             // Attaching/mounting now would race with it, so give it a bounded
@@ -152,13 +189,15 @@ final class AppModel: ObservableObject {
     }
 
     func checkSetup() async {
-        let fm = FileManager.default
-        let fuse = fm.fileExists(atPath: "/Library/Application Support/fuse-t")
-        let sshfs = fm.isExecutableFile(atPath: RemoteDrivePaths.sshfs)
+        // `pkgutil` is a child process with a timeout per receipt; reading it
+        // on the main actor would freeze the window on "正在检查环境…".
+        let installation = await Task.detached {
+            DependencyInstallation.detect()
+        }.value
         var volume = SparsebundleManager().isAttached()
         var volumeIssue: String?
 
-        if !volume, fuse, sshfs {
+        if !volume, installation.fuseTInstalled, installation.sshfsInstalled {
             do {
                 try SparsebundleManager().ensureAttached()
                 volume = true
@@ -172,8 +211,11 @@ final class AppModel: ObservableObject {
         }
 
         let status = SetupStatus(
-            fuseTInstalled: fuse,
-            sshfsInstalled: sshfs,
+            fuseTInstalled: installation.fuseTInstalled,
+            fuseTVersion: installation.fuseTVersion,
+            fuseTNeedsUpgrade: installation.fuseTNeedsUpgrade,
+            sshfsInstalled: installation.sshfsInstalled,
+            sshfsVersion: installation.sshfsVersion,
             volumeReady: volume,
             volumeIssue: volumeIssue,
             checked: true
@@ -192,6 +234,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A dependency install just finished: re-read the machine and let the
+    /// autoConnect connections mount without another click.
+    private func afterDependencyInstall() async {
+        await checkSetup()
+        await autoConnect()
+    }
+
     /// Called from the app delegate on quit. Stops in-flight work, kills sshfs
     /// while the app is still alive, then hands the rest (volume detach,
     /// leftover mounts and state) to a detached `remotedrive-unmount` process.
@@ -206,6 +255,8 @@ final class AppModel: ObservableObject {
             didShutdown = true
             healthTask?.cancel()
             healthTask = nil
+            fuseTInstall.shutdown()
+            sshfsInstall.shutdown()
             reachability.stop()
             for state in retries.values {
                 state.task?.cancel()

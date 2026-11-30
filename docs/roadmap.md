@@ -100,7 +100,7 @@ Scripts/
   - Add-connection form: name, host, port, user, remote path, auth method, read-only, auto-connect
   - Password entry (saved in Keychain)
   - Host-key confirmation sheet (fingerprint)
-  - First-launch wizard: detect FUSE-T/sshfs, give install instructions/download links when missing; create the sparsebundle
+  - First-launch wizard: detect FUSE-T/sshfs, download and install the missing package in-app (manual download links as the offline fallback); create the sparsebundle
 - Lifecycle: attach the sparsebundle on launch; unmount everything + detach on quit; `SMAppService` login item.
 - Keychain read/write; error prompts; basic logging.
 
@@ -113,7 +113,7 @@ Scripts/
 - [x] `StaleStateReconciler` cleans up leftover mounts and state after a crash
 - [x] Automatic leftover-mount cleanup: when a connection hits `staleMount`, clean up that mount point
   precisely and then reconnect; fall back to DiskArbitration when `umount` is refused (phase-2 §5.12)
-- [x] XCTest / swift-testing (`swift test`, 106 tests)
+- [x] XCTest / swift-testing (`swift test`, 164 tests)
 - [x] Login item (`SMAppService`, the toggle on the preferences 「通用」 (General) page)
 - [x] `~/.ssh/config` host-alias connections (GUI editor + `remotedrivectl --ssh-config` / `ssh-hosts`)
 - [x] Preferences window (General / New Connection / Advanced pages, including opening the main window at launch)
@@ -121,7 +121,7 @@ Scripts/
 
 **Acceptance criteria**:
 
-- On a fresh macOS user: install FUSE-T/sshfs → first-launch wizard → add a connection → password auth → RemoteDrive appears in Finder Locations → the connection's directory can be browsed/read/written.
+- On a fresh macOS user: launch RemoteDrive → the setup page downloads and installs FUSE-T and sshfs → add a connection → password auth → RemoteDrive appears in Finder Locations → the connection's directory can be browsed/read/written.
 - After disconnecting, the subdirectory disappears from Finder; after quitting the app, the RemoteDrive volume disappears.
 - Passwords never appear in any logs/JSON.
 - An unknown host key triggers a confirmation; a changed key is rejected by default.
@@ -208,7 +208,7 @@ a release script that verifies the published DMG and an in-app update check (see
 - DMG or PKG:
   - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum, uninstaller;
   - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall;
-  - [ ] Option B: in-app guided download and install.
+  - [x] Option B: in-app guided download and install (phase-2 §5.23).
 - [x] App icon: `swift Scripts/make-icon.swift` draws the menu-bar symbol's drive-and-link shape
       as `Resources/AppIcon.icns`; `Scripts/build-app.sh` ships it and `CFBundleIconFile` points at it.
 - FUSE-T license compliance:

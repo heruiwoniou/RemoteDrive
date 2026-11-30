@@ -12,15 +12,22 @@ struct SetupView: View {
             Text("RemoteDrive 需要准备环境")
                 .font(.title2).bold()
 
-            item(
-                ok: model.setup.fuseTInstalled,
+            DependencyRow(
                 title: "FUSE-T",
-                detail: "无内核扩展的 FUSE 实现，安装到 /Library/Application Support/fuse-t"
+                detail: "无内核扩展的 FUSE 实现，安装到 /Library/Application Support/fuse-t",
+                isPresent: model.setup.fuseTInstalled,
+                installedVersion: model.setup.fuseTVersion,
+                minimumVersion: DependencyInstallation.minimumFuseTVersion,
+                needsUpgrade: model.setup.fuseTNeedsUpgrade,
+                install: model.fuseTInstall
             )
-            item(
-                ok: model.setup.sshfsInstalled,
+            DependencyRow(
                 title: "sshfs",
-                detail: "FUSE-T 附带的 sshfs，应位于 /usr/local/bin/sshfs"
+                detail: "sshfs 由单独的上游安装器提供，应位于 /usr/local/bin/sshfs",
+                isPresent: model.setup.sshfsInstalled,
+                installedVersion: model.setup.sshfsVersion,
+                install: model.sshfsInstall,
+                isEnabled: model.setup.fuseTInstalled
             )
             item(
                 ok: model.setup.volumeReady,
@@ -36,7 +43,7 @@ struct SetupView: View {
             }
 
             if !model.setup.isReady {
-                Text("安装 FUSE-T 后回到这里点「重新检测」。安装过程需要管理员密码，RemoteDrive 不会代你执行。")
+                Text("安装过程需要管理员密码，RemoteDrive 不会代你执行。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Link("打开 FUSE-T 下载页", destination: URL(string: "https://www.fuse-t.org")!)
@@ -62,11 +69,183 @@ struct SetupView: View {
                 .foregroundStyle(ok ? .green : .orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).fontWeight(.medium)
-                Text(detail)
+                Text(LocalizedStringKey(detail))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// One prerequisite on the setup page: its state, plus the guided install
+/// controls while it is missing.
+private struct DependencyRow: View {
+    let title: String
+    let detail: String
+    /// Presence comes from the detector's own flag (directory / executable),
+    /// never from a version string: a missing receipt with a working install
+    /// must not offer a reinstall, and a stale receipt without the files must
+    /// not hide the button.
+    let isPresent: Bool
+    let installedVersion: String?
+    var minimumVersion: String?
+    var needsUpgrade = false
+    @ObservedObject var install: DependencyInstallModel
+    var isEnabled = true
+
+    private var state: DependencyRowState {
+        DependencyRowState(isPresent: isPresent, version: installedVersion)
+    }
+
+    private var isInstalled: Bool { state.isInstalled }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: iconName)
+                .foregroundStyle(iconColor)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).fontWeight(.medium)
+                Text(LocalizedStringKey(detail))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                status
+            }
+            Spacer()
+        }
+        .opacity(isEnabled ? 1 : 0.55)
+    }
+
+    private var iconName: String {
+        if isInstalled && !needsUpgrade { return "checkmark.circle.fill" }
+        if isInstalled { return "exclamationmark.triangle.fill" }
+        return "exclamationmark.circle.fill"
+    }
+
+    private var iconColor: Color {
+        if isInstalled && !needsUpgrade { return .green }
+        return .orange
+    }
+
+    @ViewBuilder private var status: some View {
+        switch install.phase {
+        case .idle:
+            if needsUpgrade, let installedVersion, let minimumVersion {
+                Text(localized("已安装 %@（需要 %@ 或更高版本）", installedVersion, minimumVersion))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Text(
+                    localized(
+                        "FUSE-T %@ 低于要求的 %@，请按 FUSE-T 文档卸载旧版本后重新安装。",
+                        installedVersion,
+                        minimumVersion
+                    )
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if let line = state.installedLine {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if isEnabled {
+                Button(localized("下载并安装 %@…", title)) { install.start() }
+                    .controlSize(.small)
+            } else {
+                Text(localized("请先安装 FUSE-T"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .checking:
+            spinner(localized("正在获取 %@ 的最新版本…", title))
+        case .downloading(let value):
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: value)
+                    .frame(maxWidth: 260)
+                HStack(spacing: 8) {
+                    Text(localized("正在下载 %@…", title))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button(localized("取消")) { install.cancel() }
+                        .controlSize(.small)
+                }
+            }
+        case .verifying:
+            HStack(spacing: 8) {
+                spinner(localized("正在校验安装包…"))
+                Button(localized("取消")) { install.cancel() }
+                    .controlSize(.small)
+            }
+        case .ready:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(
+                    localized(
+                        "已下载 %@ %@（%@）",
+                        title,
+                        install.preparedVersion ?? "",
+                        formattedSize
+                    )
+                )
+                .font(.caption)
+                if let signature = install.signatureDescription {
+                    Text(signature)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 8) {
+                    Button(localized("打开安装器…")) { install.openInstaller() }
+                        .controlSize(.small)
+                    Button(localized("取消")) { install.cancel() }
+                        .controlSize(.small)
+                }
+            }
+        case .waiting:
+            VStack(alignment: .leading, spacing: 4) {
+                spinner(localized("等待安装完成…"))
+                Button(localized("取消")) { install.cancel() }
+                    .controlSize(.small)
+            }
+        case .timedOut:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localized("安装未完成，请重新打开安装器或点「重新检测」。"))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(localized("重新打开安装器…")) { install.openInstaller() }
+                        .controlSize(.small)
+                    Button(localized("取消")) { install.cancel() }
+                        .controlSize(.small)
+                }
+            }
+        case .completed(let version):
+            Text(localized("已安装 %@", version))
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(localized("重试")) { install.retry() }
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    private func spinner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var formattedSize: String {
+        guard let bytes = install.preparedByteCount else { return "" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 
