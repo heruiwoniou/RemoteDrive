@@ -379,6 +379,13 @@ final class AppModel: ObservableObject {
                         self.pendingHostKey = HostKeyPrompt(connection: connection, keys: keys)
                         return
                     }
+                    // The red status text is the only place a mount failure was
+                    // recorded, and it disappears with the next attempt. The
+                    // first-mount report of 2026-11-30 could not be diagnosed
+                    // for exactly that reason (docs/phase-2-app.md §5.24).
+                    Self.log.error(
+                        "mount failed \(connection.name, privacy: .public): \(error.description, privacy: .public)"
+                    )
                     self.statuses[connectionID] = .failed(error.description)
                     // A quit (or a dead FUSE-T mount) can leave the mount
                     // point busy. Try to clear it and reconnect once
@@ -411,6 +418,9 @@ final class AppModel: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.engines[connectionID] === engine else { return }
                     self.engines[connectionID] = nil
+                    Self.log.error(
+                        "mount failed \(connection.name, privacy: .public): \(String(describing: error), privacy: .public)"
+                    )
                     self.statuses[connectionID] = .failed("\(error)")
                     if retrying {
                         self.scheduleReconnect(connection, reason: "\(error)")

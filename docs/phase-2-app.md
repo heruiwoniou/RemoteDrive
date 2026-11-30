@@ -610,7 +610,8 @@ with internal whitespace break `OpenSSH -o Option=value` and FUSE-T option parsi
   The result is shown through the normal alert, so the user sees the saved path.
 - `LogRotation.rotateIfNeeded` is called by `HelperLog.write`: above 256 KB, `unmount.log` becomes
   `unmount.log.1`, older archives shift, and at most two are kept. Without this the append-only file
-  grows for the lifetime of the installation.
+  grows for the lifetime of the installation. `LogRotation.rotate(_:keep:)` is the unconditional
+  variant used by `SSHFSSession.prepareLog` to keep the previous mount attempt's sshfs output (§5.24).
 - `ConnectionName.sanitize` now replaces runs of whitespace with `-` after trimming (previously only
   leading/trailing whitespace was removed), precomposes to NFC, and `isSafe` rejects any remaining
   whitespace. This keeps ControlPath/run-state/log names safe for `-o` option parsing. Tests cover
@@ -856,8 +857,36 @@ partials synchronously, and the next launch sweeps any `.pkg.partial` a crash le
 install. If the installer window closes without installing, the row keeps the verified package and
 offers "重新打开安装器…" instead of downloading it again.
 
-## 6. Known Gaps
+### 5.24 A failed mount must leave a record, or the report cannot be diagnosed
 
+**Problem**: the red status text was the only place a mount failure existed, and it disappeared with
+the next attempt or with quitting the app. `AppModel.connect` logged `mounted <name>` on success and
+nothing at all on failure, and `SSHFSSession.mount` re-created (truncated) `<name>-sshfs.log` at the
+start of every attempt — so the attempt that failed was overwritten by the retry that followed it.
+The 2026-11-30 first-connection report showed exactly this: the red text could not be quoted, the log
+exported after the relaunch was empty, and the unified log held only the two `mounted` notices. Its
+timeline could still be reconstructed from process records (start 20:30:58, the last `ssh -O exit`
+of the aborted attempt at 20:31:16 — the ~17 s of `SSHFSSession.mount`'s 15-second wait plus cleanup),
+but what sshfs itself said was gone for good.
+
+**Solution**: every failure path in `AppModel.connect` now logs `mount failed <name>: <description>`
+at error level before it publishes the status (`trustRequired` is excluded: that is a prompt, not a
+failure), and the description of a `mountTimeout` carries the sshfs log tail. `SSHFSSession.prepareLog`
+archives the previous attempt's output as `<name>-sshfs.log.1` before truncating, through the new
+`LogRotation.rotate(_:keep:)` — an unconditional rotation of a non-empty file, leaving a missing or
+empty one alone so an empty archive cannot masquerade as evidence. `Diagnostics.makeReport` appends
+that archive as "… sshfs previous attempt", so a report taken after a retry still shows why the
+retry happened. Tests: `SSHFSSessionLogTests` (archived output survives, an empty log is not
+archived, only one archive is kept) and `rotateArchivesASmallFileToo` / `rotateLeavesAnEmptyFileAlone`
+in `LogRotationTests`.
+
+**Pitfall**: `log show --predicate 'process == "ssh"'` is not a reliable process census. A live VM
+with three mounts had six `ssh` processes (two masters plus an `ssh -s sftp` per session), and the
+unified log held two of them; `sshfs` and `umount` wrote nothing at all. Absence from that log is not
+evidence that a process never ran — the failure stage has to be inferred from timeouts and from the
+app's own records.
+
+## 6. Known Gaps
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual
   logout verification.
 - **Preferences**: there is a three-page settings window (see §5.13), but no conditional logic such as
