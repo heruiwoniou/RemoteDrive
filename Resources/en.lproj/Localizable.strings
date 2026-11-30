@@ -103,6 +103,10 @@
 "打开 FUSE-T 下载页" = "Open FUSE-T Download Page";
 "重新检测" = "Check Again";
 "打开 RemoteDrive" = "Open RemoteDrive";
+"环境" = "Environment";
+"FUSE-T 版本" = "FUSE-T version";
+"sshfs 版本" = "sshfs version";
+"未安装" = "Not installed";
 "下载并安装 %@…" = "Download and Install %@…";
 "正在获取 %@ 的最新版本…" = "Fetching the latest %@ release…";
 "正在下载 %@…" = "Downloading %@…";
