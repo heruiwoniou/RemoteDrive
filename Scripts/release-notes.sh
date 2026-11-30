@@ -5,9 +5,9 @@
 #
 # release.yml calls this after `gh release create --generate-notes`, and
 # `release.sh --push` calls it again (it is idempotent). Manual publishers
-# should run it too. The preamble covers the ad-hoc signature, the separate
-# FUSE-T install, the supported systems and the checksum command; the generated
-# "What's Changed" section follows it.
+# should run it too. The preamble covers the ad-hoc signature, the FUSE-T and
+# sshfs prerequisites, the supported systems and the checksum command; the
+# generated "What's Changed" section follows it.
 #
 # --check    verify the preamble is present; print an error and exit 1 if not
 # --dry-run  print the resulting body instead of editing the release
@@ -79,7 +79,7 @@ fi
 cat > "$dir/preamble.md" <<EOF
 Developer preview. Universal build for Apple silicon and Intel (macOS 13+); the Intel slice is built and checked in CI but has not been run on Intel hardware yet.
 
-The app is ad-hoc signed and not notarized: allow it under System Settings > Privacy & Security (or \`xattr -dr com.apple.quarantine /Applications/RemoteDrive.app\`) on first launch. FUSE-T and sshfs must be installed separately from https://www.fuse-t.org/.
+The app is ad-hoc signed and not notarized: allow it under System Settings > Privacy & Security (or \`xattr -dr com.apple.quarantine /Applications/RemoteDrive.app\`) on first launch. The setup page downloads and installs FUSE-T and sshfs for you, and each installer asks for your administrator password; offline, install them from https://www.fuse-t.org/ and https://github.com/macos-fuse-t/sshfs/releases.
 
 Verify the download with \`shasum -a 256 -c ${dmg}.sha256\`.
 EOF
