@@ -57,12 +57,13 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Host key confirmation sheet (fingerprint list, reject on change) | Implemented |
 | Password/passphrase prompt sheet + saving (keychain or 0600 file, see §5.7) | Implemented |
 | First-launch environment check (FUSE-T / sshfs / sparsebundle) + re-check | Implemented; when attaching fails because another volume already uses the name "RemoteDrive", the setup page shows the reason (`SetupStatus.volumeIssue`) instead of a bare "not ready" row |
+| Guided FUSE-T / sshfs install | Implemented: the setup page downloads the latest official installer from GitHub, verifies its size, SHA-256 (when published) and Developer ID signature (team `6DY7Z4SVDZ`), opens it with `Installer`, and polls the package receipts until the install appears; Preferences → 高级 shows the installed versions and a re-check button (see §5.23) |
 | Attach sparsebundle at launch, auto-connect autoConnect connections | Implemented |
 | On quit (menu, SIGTERM, force quit) unmount all + detach volume | Implemented: app quits in about 0.5 s (two connections each waiting for sshfs/helper to finish); cleanup is handed to the standalone helper (see §5.6) |
 | Clean up stale mounts/state after a crash and restart | Implemented (`StaleStateReconciler`, same code path as CLI `cleanup` and `remotedrive-unmount`); when a connection encounters a stale mount it automatically performs targeted cleanup and reconnects; if `umount` is refused it falls back to DiskArbitration (see §5.12) |
 | Quitting while a mount is in progress (e.g. the password sheet has not been filled in) | Implemented: cancels and cleans up, quits in about 100 ms |
 | Immediate restart after quit | Implemented: old connections are cleaned up, and the new instance's mounts are protected and retried automatically |
-| Unit tests (swift-testing) | Implemented, 106 tests (`swift test`) |
+| Unit tests (swift-testing) | Implemented, 150 tests (`swift test`) |
 | Login item (SMAppService) | Implemented: the "登录时启动" ("Launch at login") switch on the "通用" ("General") page of preferences, `register`/`unregister`, status copy, and `requiresApproval` guidance (see §5.9) |
 | Preferences window | Implemented: standalone "RemoteDrive 设置" ("RemoteDrive Settings") window (menu "设置…" ("Settings…") / ⌘, plus the gear button in the main window), with three tabs: "通用" (General, login item and open main window at launch), "新建连接" (New Connection, default remote path, read-only, auto-connect, reconnect on disconnect, keep-alive interval), and "高级" (Advanced, open logs/run state directories, restore defaults). Values are written to `UserDefaults` immediately (`pref.*`), and the new-connection editor pre-fills from them (see §5.13) |
 | Launch behavior | Implemented: when `pref.openMainWindowOnLaunch` is off, launch leaves only the menu-bar icon; launching the app again via `open`/Finder calls `applicationShouldHandleReopen` to open the main window |
@@ -91,7 +92,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Delete connection (context menu) | menu item "删除" ("Delete") takes effect; removed from both the list and `connections.json` |
 | Finder browsing | `/Volumes/RemoteDrive` opens in Finder; the subdirectory `loopback` is browsable (1 item) |
 | CLI regression | `Scripts/vm-phase1-test.sh` passes all 35 tests |
-| Unit tests | `swift test` passes all 106 tests (available after accepting the Xcode 27.2 license) |
+| Unit tests | `swift test` passes all 150 tests (available after accepting the Xcode 27.2 license) |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
@@ -803,6 +804,41 @@ costs nothing while idle. Verified on the VM: with the "up to date" alert on scr
 the app right away and `remotedrive-unmount` detaches the volume and empties the run directory (84 s in
 that run because the kernel kept a dead mount busy; the normal quit path is unchanged). Do not replace
 this with a main-queue `DispatchSource` or a polling timer.
+
+### 5.23 Guided install: FUSE-T and sshfs are two packages, and upstream blocks upgrades
+
+**Problem**: it is tempting to treat "FUSE-T" as one installer, but the FUSE-T 1.2.9 package
+(25.7 MB) installs only `/Library/Application Support/fuse-t` and the FUSE-T helper; `sshfs` is a
+separate 844 KB package from `macos-fuse-t/sshfs`, and `/usr/local/bin/sshfs` stays missing until it
+is installed. The installer receipt identifiers are version-suffixed (`org.fuse-t.core.1.2.9`,
+`org.fuse-t.fskit.1.2.9`, `org.sshfs.1.0.2`), and an upgrade can leave the older receipt behind, so
+"the first receipt that matches" reports a stale version. GitHub's release metadata publishes a
+`sha256:` digest for the FUSE-T asset but none for sshfs. Both packages are signed by Developer ID
+Installer "alex fishman (6DY7Z4SVDZ)" and notarized, but their `installCheck()` scripts refuse to run
+when the package is already installed: opening the FUSE-T 1.2.9 package on a machine that has 1.2.9
+shows "Previous Installation Detected" with Continue disabled. That makes in-place upgrades a dead
+end, so the guided install may only offer a package the machine does not have.
+
+**Solution**: `DependencyInstallation` reads `pkgutil --pkgs`, keeps only `org.fuse-t.core.*` and
+`org.sshfs*` receipts, asks `--pkg-info` for each version, and selects the highest parseable one
+(`org.fuse-t.fskit` is ignored; FUSE-T below 1.2.9 is flagged as needing an upgrade). The setup page
+downloads the latest release from `api.github.com/repos/macos-fuse-t/{fuse-t,sshfs}/releases/latest`,
+accepts only an HTTPS asset on `github.com`, `release-assets.githubusercontent.com` or
+`objects.githubusercontent.com` whose name starts with the package prefix, and caps it at 80 MB.
+`PackageVerification` re-checks the byte count and, when the release publishes one, the SHA-256;
+`PackageSignature.parse` requires both the "signed by a developer certificate issued by Apple" line
+and a `Developer ID Installer:` identity, extracts the team from the last parenthesized group, and
+`PkgutilSignatureChecker` refuses any team other than `6DY7Z4SVDZ`. Only then does
+`DependencyInstallModel` open the file with `NSWorkspace`, and `Installer` — not the app — asks for
+the administrator password. The app polls `DependencyInstallation.detect()` every 2 seconds for up
+to 15 minutes and refreshes the setup status when the receipt appears; sshfs counts as installed as
+soon as `/usr/local/bin/sshfs` is executable, because its package cannot replace an existing copy
+anyway. The manual download link stays on the page as the offline path.
+
+The downloader writes `<cache>/<prefix><version>.pkg.partial` and moves it to the final name only
+after both checks pass; every failure or cancellation removes it, so a later attempt never trusts a
+half-written file. While `Installer` is reading the package, the cache file is left alone: deleting
+it would abort the running install.
 
 ## 6. Known Gaps
 

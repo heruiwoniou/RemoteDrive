@@ -52,27 +52,30 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 
 - macOS 13 Ventura 或更高版本（arm64 或 x86_64）。
 - [FUSE-T](https://www.fuse-t.org/) 1.2.9 或更高版本（用户态 FUSE，无需内核扩展）。
-- `sshfs` 1.0.2 或更高版本，随 FUSE-T 安装器提供，默认位于
-  `/usr/local/bin/sshfs`。
+- `sshfs` 1.0.2 或更高版本，由单独的上游安装器提供（FUSE-T 安装器不含 sshfs），
+  默认位于 `/usr/local/bin/sshfs`。
 - 能通过 SSH 访问目标主机；运行时不需要 root 权限。
 
-安装 FUSE-T/sshfs 需要管理员密码。RemoteDrive 不会代装，也不会索要管理员密码。
+安装 FUSE-T/sshfs 需要管理员授权。RemoteDrive 会下载并打开官方安装器，
+密码由 Apple 的“安装器”自己询问，App 不会向你要密码。
 
 ## 安装
 
 1. 从 [Releases](https://github.com/heruiwoniou/RemoteDrive/releases) 下载
    `RemoteDrive-<版本>-universal.dmg`。
-2. 从 <https://www.fuse-t.org/> 安装 FUSE-T（安装器同时提供 `sshfs`）。
-3. 打开 DMG，把 **RemoteDrive** 拖入 `/Applications`。DMG 内还有中英双语的
+2. 打开 DMG，把 **RemoteDrive** 拖入 `/Applications`。DMG 内还有中英双语的
    `First Launch.txt`，列出同样的步骤。
-4. 预览版是 ad-hoc 签名，macOS Gatekeeper 会拦截首次启动。可以右键点击
+3. 预览版是 ad-hoc 签名，macOS Gatekeeper 会拦截首次启动。可以右键点击
    App 选择**打开**，或一次性移除隔离属性：
 
    ```bash
    xattr -dr com.apple.quarantine /Applications/RemoteDrive.app
    ```
 
-5. 启动 RemoteDrive。菜单栏图标打开连接列表，点击**添加连接**新建连接并连接。
+4. 启动 RemoteDrive。设置页会依次为 FUSE-T 和 sshfs 提供**下载并安装**按钮，
+   点开后由 Apple 的“安装器”完成安装。离线时可从 <https://www.fuse-t.org/>
+   与 [sshfs releases](https://github.com/macos-fuse-t/sshfs/releases) 手动安装。
+5. 菜单栏图标打开连接列表，点击**添加连接**新建连接并连接。
    Finder → 位置中会出现 `RemoteDrive`。
 
 ## 卸载
@@ -118,7 +121,7 @@ Scripts/uninstall.sh --purge     # 同时删除连接、密钥、主机密钥和
 需要 CommandLineTools 或带 Swift 6 的 Xcode；挂载测试还需要 FUSE-T/sshfs。
 
 ```bash
-swift build && swift test        # 106 个 swift-testing 单元测试
+swift build && swift test        # 150 个 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
@@ -151,7 +154,8 @@ Scripts/uninstall.sh             # 从本机卸载（--purge 彻底删除）
 - 预览版为 **ad-hoc 签名、未公证**，首次启动会出现 Gatekeeper 警告。
 - Intel 架构会构建并在 CI 中检查，但尚未在 Intel 真机上运行；目前验证过的平台是
   Apple 芯片。
-- FUSE-T/sshfs 需手动安装，且需要管理员权限。
+- 安装 FUSE-T/sshfs 需要管理员授权；RemoteDrive 会打开官方安装器，由系统“安装器”
+  询问授权。
 - 菜单栏状态项在辅助功能树中没有名称，Finder“位置”侧栏也无法通过辅助功能树检查，
   这两项只能人工验收。
 - 自动重连最多 6 次（约 2 分钟），健康检查每 30 秒一次，因此失效的 ControlMaster

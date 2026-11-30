@@ -55,23 +55,22 @@ connection, open the volume in Finder, and reach Settings and the update check.
 - macOS 13 Ventura or later (arm64 or x86_64).
 - [FUSE-T](https://www.fuse-t.org/) 1.2.9 or later (userspace FUSE; no kernel
   extension).
-- `sshfs` 1.0.2 or later, which ships with the FUSE-T installer and is
-  expected at `/usr/local/bin/sshfs`.
+- `sshfs` 1.0.2 or later, from its own upstream installer (the FUSE-T installer
+  does not include it), expected at `/usr/local/bin/sshfs`.
 - Capable of reaching the remote hosts over SSH; no root access is needed at
   runtime.
 
-Installing FUSE-T/sshfs needs an administrator password. RemoteDrive does not install
-it or ask for admin credentials.
+Installing FUSE-T/sshfs needs an administrator's authorization. RemoteDrive
+downloads and opens the official installers for you; the password prompt comes
+from Apple's Installer, and the app never asks for the password itself.
 
 ## Install
 
 1. Download `RemoteDrive-<version>-universal.dmg` from
    [Releases](https://github.com/heruiwoniou/RemoteDrive/releases).
-2. Install FUSE-T from <https://www.fuse-t.org/> (the installer also provides
-   `sshfs`).
-3. Open the DMG and drag **RemoteDrive** to `/Applications`. The DMG also
+2. Open the DMG and drag **RemoteDrive** to `/Applications`. The DMG also
    contains a bilingual `First Launch.txt` with these steps.
-4. The preview build is ad-hoc signed, so Gatekeeper will block the first
+3. The preview build is ad-hoc signed, so Gatekeeper will block the first
    launch. Either right-click the app and choose **Open**, or clear the
    quarantine attribute once:
 
@@ -79,9 +78,13 @@ it or ask for admin credentials.
    xattr -dr com.apple.quarantine /Applications/RemoteDrive.app
    ```
 
-5. Launch RemoteDrive. The menu-bar icon opens the connection list; add a
-   connection with **Add Connection**, then connect it. `RemoteDrive` appears
-   under Finder → Locations.
+4. Launch RemoteDrive. The setup page offers **Download and Install** for
+   FUSE-T and then for sshfs; each opens Apple's Installer. Offline, install
+   them manually from <https://www.fuse-t.org/> and the
+   [sshfs releases](https://github.com/macos-fuse-t/sshfs/releases).
+5. The menu-bar icon opens the connection list; add a connection with
+   **Add Connection**, then connect it. `RemoteDrive` appears under
+   Finder → Locations.
 
 ## Uninstall
 
@@ -133,7 +136,7 @@ Requirements: CommandLineTools or Xcode with Swift 6, plus FUSE-T/sshfs for
 mount testing.
 
 ```bash
-swift build && swift test        # 106 swift-testing unit tests
+swift build && swift test        # 150 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key
@@ -167,7 +170,8 @@ launch → quit → relaunch round, including a read-only connection; see
   warning on first launch.
 - The Intel slice is built and checked in CI but has not been run on Intel
   hardware yet; Apple silicon is the tested platform.
-- FUSE-T/sshfs must be installed manually and requires an administrator.
+- FUSE-T/sshfs installation needs an administrator's authorization; RemoteDrive
+  opens the official installers, Apple's Installer asks for it.
 - The menu-bar status item is not exposed by name in the accessibility tree,
   and the Finder Locations sidebar cannot be inspected through it; those two
   are verified manually.

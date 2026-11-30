@@ -33,7 +33,11 @@ RemoteDrive connects only to:
 
 - the SSH hosts you configure, using the system `ssh` and FUSE-T's `sshfs`;
 - `~/.ssh/config` aliases you choose;
-- the GitHub Releases API (`api.github.com`) when it checks for updates.
+- the GitHub Releases API (`api.github.com`) when it checks for updates, and
+  when the setup page looks up the latest FUSE-T or sshfs installer;
+- the hosts GitHub redirects installer downloads to (`github.com`,
+  `release-assets.githubusercontent.com`, `objects.githubusercontent.com`),
+  only when you click **Download and Install** on the setup page.
 
 Automatic update checks run at most once a day when enabled (the default), and
 also whenever you choose **Check for Updates**. The request carries a
@@ -42,6 +46,11 @@ HTTPS request. It contains no account, device identifier, connection data or
 usage data. The answer only lists release tags and page links; RemoteDrive opens
 the release page in your browser, and it never downloads or installs an update
 by itself. Turn automatic checks off in Settings → General.
+
+The guided install downloads an official installer only when you ask for it. The
+request carries the same `User-Agent` and your IP address, and nothing else;
+RemoteDrive does not upload the package anywhere and runs it only through
+Apple's Installer, which asks for the administrator password.
 
 No other outbound traffic exists in this version.
 
