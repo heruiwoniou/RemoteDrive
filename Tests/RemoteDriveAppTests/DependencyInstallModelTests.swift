@@ -63,6 +63,14 @@ struct DependencyInstallModelTests {
         try await expectPhase(.completed("1.2.9"), of: model)
     }
 
+    /// Both VM installs outlived the old 15-minute window while a human read
+    /// the licence and typed the admin password, so the row fell into
+    /// `.timedOut` even though the install then succeeded. The default must
+    /// cover a slow authorization, not just an unattended one.
+    @Test func theDefaultWaitCoversASlowManualAuthorization() {
+        #expect(DependencyInstallModel.defaultPollDeadline == .seconds(60 * 60))
+    }
+
     @Test func cancelDuringDownloadReturnsToIdle() async throws {
         let gate = Gate()
         let prepared = try makePrepared(version: "1.2.9")

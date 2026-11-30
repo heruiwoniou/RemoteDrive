@@ -113,7 +113,7 @@ Scripts/
 - [x] `StaleStateReconciler` cleans up leftover mounts and state after a crash
 - [x] Automatic leftover-mount cleanup: when a connection hits `staleMount`, clean up that mount point
   precisely and then reconnect; fall back to DiskArbitration when `umount` is refused (phase-2 §5.12)
-- [x] XCTest / swift-testing (`swift test`, 167 tests)
+- [x] XCTest / swift-testing (`swift test`, 168 tests)
 - [x] Login item (`SMAppService`, the toggle on the preferences 「通用」 (General) page)
 - [x] `~/.ssh/config` host-alias connections (GUI editor + `remotedrivectl --ssh-config` / `ssh-hosts`)
 - [x] Preferences window (General / New Connection / Advanced pages, including opening the main window at launch)

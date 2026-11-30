@@ -39,6 +39,15 @@ final class DependencyInstallModel: ObservableObject {
     @Published private(set) var preparedVersion: String?
     @Published private(set) var preparedByteCount: Int64?
 
+    /// How long the model waits for `Installer` to finish.
+    ///
+    /// The window has to cover a person: reading the licence, typing an admin
+    /// password, choosing a destination. Both real VM installs outlived the
+    /// previous 15 minutes for exactly that reason, and a timeout that fires
+    /// while the install is still being authorized is indistinguishable from a
+    /// cancelled one.
+    nonisolated static let defaultPollDeadline: Duration = .seconds(60 * 60)
+
     private let installer: any DependencyPreparing
     private let onInstalled: @MainActor () -> Void
     private let detect: @Sendable () -> DependencyInstallation
@@ -65,7 +74,7 @@ final class DependencyInstallModel: ObservableObject {
             NSWorkspace.shared.open($0)
         },
         pollInterval: Duration = .seconds(2),
-        pollDeadline: Duration = .seconds(15 * 60),
+        pollDeadline: Duration = DependencyInstallModel.defaultPollDeadline,
         onInstalled: @escaping @MainActor () -> Void
     ) {
         self.package = package
