@@ -202,18 +202,25 @@ a release script that verifies the published DMG and an in-app update check (see
 **Tasks**:
 
 - [ ] Developer ID certificate; sign the app/helper/bundled binaries individually; Hardened Runtime.
-      **Blocked**: there is no Developer ID Application certificate (it requires an Apple Developer
-      Program membership). `Scripts/sign-and-notarize.sh` is ready and needs a certificate.
-- [ ] `notarytool` notarization + staple (wired into the same script; blocked with the certificate).
+      **Deferred (decision, 2026-11-30)**: there is no Developer ID Application certificate (it needs
+      an Apple Developer Program membership), and the 0.x preview stays ad-hoc signed. The scripts
+      below are ready for whenever it is picked up.
+- [ ] `notarytool` notarization + staple (wired into `Scripts/sign-and-notarize.sh`; deferred with
+      the certificate).
 - DMG or PKG:
   - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum, uninstaller;
-  - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall;
+  - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall.
+        **Not planned (decision, 2026-11-30)**: dependencies stay user-installed; the guided install
+        is the only supported path.
   - [x] Option B: in-app guided download and install (phase-2 §5.23).
 - [x] App icon: `swift Scripts/make-icon.swift` draws the menu-bar symbol's drive-and-link shape
       as `Resources/AppIcon.icns`; `Scripts/build-app.sh` ships it and `CFBundleIconFile` points at it.
-- FUSE-T license compliance:
-  - [ ] Purchase/confirm a commercial license;
-  - [ ] Or switch to macFUSE / FSKit.
+- [x] FUSE-T license compliance — **resolved by policy (2026-11-30)**: the app never bundles or
+      redistributes FUSE-T or sshfs, so neither FUSE-T's commercial-redistribution term nor sshfs's
+      GPL-2 applies to our DMG; the guided install opens the official upstream packages and verifies
+      their signature and SHA-256, and `THIRD_PARTY_NOTICES.md` states the position for both
+      components. The users remain responsible for their own FUSE-T licence (free for personal use).
+      Revisit if RemoteDrive itself is ever commercially distributed.
 - [x] Update check: "检查更新…" ("Check for Updates…") in the menu and Settings, with an optional
       daily GitHub Releases request; the alert opens the release page. In-place installation
       (Sparkle 2) waits for Developer ID signing.
@@ -222,19 +229,26 @@ a release script that verifies the published DMG and an in-app update check (see
       and sparsebundle.
 - [x] Privacy statement: `PRIVACY.md` / `PRIVACY.zh-CN.md` (no remote data collected; diagnostic
       logs stay local).
-- [ ] Clean-VM test matrix: macOS 14/15/26, arm64 + Intel (CI only proves the Intel slice builds).
+- [ ] Clean-VM test matrix: macOS 14/15/26, arm64 + Intel.
+      **Reduced (decision, 2026-11-30)**: verified on the development Mac (macOS 26.7, arm64); other
+      macOS releases and Intel hardware are covered by user feedback, while CI proves that the Intel
+      slice builds.
 - [x] Upgrade test: `Scripts/vm-upgrade-test.sh` checks that connections, secrets and autoConnect
       mounts survive a bundle swap; run it for every release.
 - [x] Release tooling: `type/*` PR labels drive `Scripts/changelog.sh`; `Scripts/release.sh` runs the
       checks, commits the changelog, tags, waits for the workflow and verifies the DMG; the preview
       preamble is added by `Scripts/release-notes.sh`.
 
-**Acceptance criteria**:
+**Acceptance criteria** (as of the 2026-11-30 decisions):
 
-- Clean macOS: double-click install → admin authorization → first-launch wizard → successful mount.
-- Gatekeeper passes; notarization is valid; no "unable to verify the developer" warning.
+- Clean macOS: double-click install → allow the ad-hoc build under Privacy & Security → admin
+  authorization for FUSE-T and sshfs → first-launch wizard → successful mount.
+- Ad-hoc preview: the DMG's `First Launch.txt` and the release preamble explain the gatekeeper
+  prompt; no notarization is claimed. A notarized build is an acceptance criterion only if the
+  Developer ID step is resumed.
 - After uninstall there are no leftover LaunchAgent/Login Item/mounts.
-- FUSE-T license compliance.
+- No component is redistributed: FUSE-T and sshfs are installed by the user from upstream
+  (`THIRD_PARTY_NOTICES.md`).
 
 **Estimate**: 1 week + time waiting for licenses/certificates.
 
