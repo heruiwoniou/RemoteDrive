@@ -61,6 +61,17 @@ public enum RemoteDrivePaths {
             .appendingPathComponent("Library/Logs/RemoteDrive", isDirectory: true)
     }
 
+    /// Downloaded installer packages waiting to be handed to `Installer`.
+    /// It is a cache: the app may delete older files at any time, and a failed
+    /// install never leaves anything behind.
+    public static var dependencyCacheDirectory: URL {
+        URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent(
+                "Library/Caches/com.remotedrive.app/fuse-t",
+                isDirectory: true
+            )
+    }
+
     public static var askpassSocket: URL {
         runDirectory.appendingPathComponent("askpass.sock", isDirectory: false)
     }
