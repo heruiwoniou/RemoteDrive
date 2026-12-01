@@ -10,7 +10,8 @@ public enum MountStage: String, Sendable {
 
 public struct MountOutcome: Sendable {
     public let mountPoint: String
-    public let socketPath: String
+    /// ControlMaster socket for the SSH family; nil for native backends.
+    public let socketPath: String?
     public let sshfsPID: Int32?
     public let state: RunState
 }
@@ -28,6 +29,8 @@ public enum MountEngineError: Error, CustomStringConvertible {
     case askpassHelperMissing(String)
     case cancelled
     case unsupportedProtocol(ConnectionProtocol)
+    case missingCredentials
+    case webDAVMount(String)
 
     public var description: String {
         switch self {
@@ -60,6 +63,10 @@ public enum MountEngineError: Error, CustomStringConvertible {
             return "连接已取消"
         case .unsupportedProtocol(let kind):
             return "暂不支持 \(kind.rawValue) 协议（将在后续版本提供）"
+        case .missingCredentials:
+            return "缺少凭据：请先为该连接保存密码"
+        case .webDAVMount(let detail):
+            return "WebDAV 挂载失败：\(detail)"
         }
     }
 }
@@ -78,6 +85,12 @@ public final class MountEngine {
     public var secretProvider: ((AskpassRequest) -> AskpassResponse)?
     /// Called after the askpass server starts, e.g. to surface a prompt.
     public var secretPromptHandler: ((String) -> Void)?
+    /// Looks up a saved credential for native protocols (WebDAV today). The
+    /// default is the same Keychain/secret-file path the app uses; the CLI and
+    /// tests replace it so a secret can come from the environment or a fake.
+    public var secretLookup: ((Connection) -> String?)? = {
+        KeychainStore.password(for: $0.id)
+    }
 
     private let stateLock = NSLock()
     private var backend: MountBackend?
@@ -152,8 +165,7 @@ public final class MountEngine {
         try RemoteDrivePaths.ensureDirectories()
 
         if let existing = try? RunStateStore.load(name: name),
-           let pid = existing.sshfsPID,
-           CleanupService.isProcessRunning(pid) {
+           let pid = Self.liveOwner(of: existing) {
             throw MountEngineError.alreadyMounted(
                 name: name,
                 pid: pid,
@@ -185,6 +197,7 @@ public final class MountEngine {
             connection: connection,
             mountPoint: mountPoint,
             secretProvider: secretProvider,
+            secretLookup: secretLookup,
             mountTimeout: mountTimeout,
             trustNewHostKey: trustNewHostKey
         )
@@ -215,7 +228,7 @@ public final class MountEngine {
 
             return MountOutcome(
                 mountPoint: mountPoint,
-                socketPath: state.socketPath ?? "",
+                socketPath: state.socketPath,
                 sshfsPID: backend.processPID,
                 state: state
             )
@@ -266,6 +279,23 @@ public final class MountEngine {
     }
 
     // MARK: - Private
+
+    /// The pid of the process still owning a recorded mount, if any.
+    ///
+    /// SSH-family state names sshfs; native state has no backend process, so
+    /// its supervisor plus the mount table are the evidence. Returning the
+    /// supervisor for a live native mount lets the app wait for the previous
+    /// instance instead of treating the mount as stale and unmounting it.
+    private static func liveOwner(of state: RunState) -> Int32? {
+        if let pid = state.sshfsPID {
+            return CleanupService.isProcessRunning(pid) ? pid : nil
+        }
+        guard let supervisor = state.supervisorPID,
+              CleanupService.isProcessRunning(supervisor),
+              MountTable.isMounted(state.mountPoint)
+        else { return nil }
+        return supervisor
+    }
 
     private func currentBackend() -> MountBackend? {
         stateLock.lock()

@@ -1,0 +1,151 @@
+import Darwin
+import Foundation
+
+/// The native WebDAV backend.
+///
+/// WebDAV mounts are owned by the system's NetFS stack, not by a helper we
+/// spawn, so this backend has no process pid and nothing to kill on quit: the
+/// app hands teardown to `remotedrive-unmount`. The mount closure is injected
+/// so unit tests never call NetFS.
+final class WebDAVBackend: MountBackend, BackendRunStateProviding {
+    typealias MountClosure = (MountRequest) throws -> Void
+
+    private let connection: Connection
+    private let mountPoint: String
+    private let secretLookup: ((Connection) -> String?)?
+    private let mountClosure: MountClosure
+
+    private let stateLock = NSLock()
+    private var cancelled = false
+
+    init(
+        connection: Connection,
+        mountPoint: String,
+        secretLookup: ((Connection) -> String?)?,
+        mount: @escaping MountClosure = { try NetFSClient.mount($0) }
+    ) {
+        self.connection = connection
+        self.mountPoint = mountPoint
+        self.secretLookup = secretLookup
+        self.mountClosure = mount
+    }
+
+    convenience init(request: MountBackendRequest) {
+        self.init(
+            connection: request.connection,
+            mountPoint: request.mountPoint,
+            secretLookup: request.secretLookup
+        )
+    }
+
+    // MARK: - MountBackend
+
+    /// NetFS owns the filesystem agent; the app does not own a pid for it.
+    var processPID: Int32? { nil }
+
+    var isRunning: Bool {
+        MountTable.isMounted(mountPoint)
+    }
+
+    var logURL: URL? {
+        RemoteDrivePaths.webdavLog(for: connection.name)
+    }
+
+    var backendRunState: BackendRunState? {
+        BackendRunState(
+            host: connection.host,
+            port: connection.port,
+            username: connection.username,
+            remotePath: connection.remotePath,
+            socketPath: nil
+        )
+    }
+
+    func mount(progress: (MountStage) -> Void) throws {
+        progress(.connecting)
+
+        guard let password = secretLookup?(connection), !password.isEmpty else {
+            throw MountEngineError.missingCredentials
+        }
+
+        try createMountPoint()
+
+        let request = MountRequest(
+            url: try webDAVURL(),
+            user: connection.username,
+            password: password,
+            mountPoint: mountPoint,
+            readOnly: connection.readOnly,
+            logURL: logURL
+        )
+
+        progress(.mounting)
+        do {
+            try mountClosure(request)
+        } catch let error as MountEngineError {
+            throw error
+        } catch {
+            throw MountEngineError.webDAVMount(String(describing: error))
+        }
+    }
+
+    func unmount() {
+        stateLock.lock()
+        cancelled = true
+        stateLock.unlock()
+        _ = CleanupService.forceUnmountAndWait(mountPoint, timeout: 5)
+    }
+
+    /// No helper process to stop. The detached `remotedrive-unmount` helper
+    /// unmounts the volume after the app exits.
+    func prepareForQuit(wait seconds: TimeInterval) {}
+
+    /// Polls the mount table; a native mount has no child process whose exit
+    /// could be awaited. Absence means the server (or NetFS) dropped it.
+    func waitUntilExit() -> Int32? {
+        while !isCancelled {
+            if !MountTable.isMounted(mountPoint) {
+                return 0
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return nil
+    }
+
+    func transportIsAlive() -> Bool {
+        true
+    }
+
+    // MARK: - Private
+
+    private func createMountPoint() throws {
+        if mkdir(mountPoint, 0o700) != 0, errno != EEXIST {
+            let detail = String(cString: strerror(errno))
+            throw MountEngineError.webDAVMount(
+                "无法创建挂载点 \(mountPoint)（\(detail)）"
+            )
+        }
+    }
+
+    /// Builds the NetFS URL. User and credential are never set here: NetFS
+    /// receives them as separate arguments, and a URL with userinfo would leak
+    /// the secret to anything that prints it.
+    private func webDAVURL() throws -> URL {
+        var components = URLComponents()
+        components.scheme = connection.webdavSecure ? "https" : "http"
+        components.host = connection.host
+        components.port = connection.port
+        let path = connection.remotePath.isEmpty ? "/" : connection.remotePath
+        components.path = path.hasPrefix("/") ? path : "/" + path
+        guard let url = components.url else {
+            throw MountEngineError.webDAVMount("WebDAV URL 无效")
+        }
+        return url
+    }
+
+    private var isCancelled: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return cancelled
+    }
+}

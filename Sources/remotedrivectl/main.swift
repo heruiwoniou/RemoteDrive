@@ -83,6 +83,14 @@ func parseArguments(
     return result
 }
 
+func parseBool(_ value: String) -> Bool? {
+    switch value.lowercased() {
+    case "true", "yes", "1": return true
+    case "false", "no", "0": return false
+    default: return nil
+    }
+}
+
 // MARK: - CLI
 
 struct CLI {
@@ -158,11 +166,14 @@ struct CLI {
                   管理 RemoteDrive sparsebundle。
 
               mount --name N --host H --user U --path P
-                    [--port P] [--key PATH] [--protocol ssh|sftp] [--trust-host-key]
+                    [--port P] [--key PATH] [--protocol ssh|sftp|webdav] [--trust-host-key]
                     [--read-only] [--no-reconnect] [--askpass-from-env VAR]
+                    [--webdav-secure true|false] [--password-env VAR]
                   建立 ControlMaster、预检远端路径并挂载 sshfs。
                   默认使用 SSH agent；--key 指定私钥。
-                  --protocol 选择协议：ssh（默认）或 sftp。
+                  --protocol 选择协议：ssh（默认）、sftp 或 webdav。
+                  WebDAV 用 --webdav-secure（默认 true）选择 https，凭据从
+                  --password-env 指定的环境变量读取，不经过命令行参数。
 
               mount --name N --ssh-config ALIAS --path P [options]
                   用 ~/.ssh/config 里的主机别名连接：主机、端口、用户、密钥、
@@ -527,7 +538,8 @@ struct CLI {
             args,
             valueOptions: [
                 "name", "host", "port", "user", "path", "key", "ssh-config",
-                "protocol", "timeout", "server-alive-interval", "askpass-from-env"
+                "protocol", "timeout", "server-alive-interval", "askpass-from-env",
+                "webdav-secure", "password-env"
             ],
             flagOptions: ["trust-host-key", "read-only", "no-reconnect"]
         )
@@ -540,13 +552,48 @@ struct CLI {
         let serverAliveInterval = Int(parsed.value("server-alive-interval") ?? "15") ?? 15
         let protocolName = parsed.value("protocol") ?? "ssh"
         guard let protocolKind = ConnectionProtocol(rawValue: protocolName),
-              protocolKind == .ssh || protocolKind == .sftp else {
-            emitError("--protocol 只支持 ssh 或 sftp")
+              protocolKind != .ftp else {
+            emitError("--protocol 只支持 ssh、sftp 或 webdav")
             return 2
         }
 
+        var webdavSecure = true
+        if let rawSecure = parsed.value("webdav-secure") {
+            guard protocolKind == .webdav else {
+                emitError("--webdav-secure 只适用于 webdav")
+                return 2
+            }
+            guard let value = parseBool(rawSecure) else {
+                emitError("--webdav-secure 只接受 true 或 false")
+                return 2
+            }
+            webdavSecure = value
+        }
+
         let connection: Connection
-        if let alias = parsed.value("ssh-config"), !alias.isEmpty {
+        if protocolKind == .webdav {
+            guard parsed.value("ssh-config") == nil, parsed.value("key") == nil else {
+                emitError("webdav 不支持 --ssh-config 或 --key")
+                return 2
+            }
+            let host = try parsed.required("host")
+            let username = try parsed.required("user")
+            let defaultPort = webdavSecure ? 443 : 80
+            let port = Int(parsed.value("port") ?? "\(defaultPort)") ?? defaultPort
+            connection = Connection(
+                name: name,
+                host: host,
+                port: port,
+                username: username,
+                remotePath: remotePath,
+                auth: .password,
+                protocolKind: .webdav,
+                webdavSecure: webdavSecure,
+                readOnly: readOnly,
+                reconnect: reconnect,
+                serverAliveInterval: serverAliveInterval
+            )
+        } else if let alias = parsed.value("ssh-config"), !alias.isEmpty {
             if parsed.value("host") != nil || parsed.value("user") != nil {
                 emitError("--ssh-config 与 --host/--user 不能同时使用")
                 return 2
@@ -589,6 +636,16 @@ struct CLI {
             )
         }
         let engine = MountEngine(connection: connection)
+        if let envName = parsed.value("password-env") {
+            // Native credentials come from the environment, never argv: the
+            // secret must not show up in `ps` or a shell history.
+            engine.secretLookup = { _ in
+                guard let secret = ProcessInfo.processInfo.environment[envName],
+                      !secret.isEmpty
+                else { return nil }
+                return secret
+            }
+        }
         if let envName = parsed.value("askpass-from-env") {
             // Test hook: answer ssh prompts (password or key passphrase) from
             // an environment variable. The app instead asks Keychain/UI.
@@ -611,21 +668,33 @@ struct CLI {
                     case .hostKey:
                         emit("==> host key")
                     case .connecting:
-                        emit("==> SSH ControlMaster")
-                        emit("    \(RemoteDrivePaths.masterSocket(for: name).path)")
+                        if connection.protocolKind == .webdav {
+                            emit("==> WebDAV")
+                            emit("    \(connection.displayDestination)")
+                        } else {
+                            emit("==> SSH ControlMaster")
+                            emit("    \(RemoteDrivePaths.masterSocket(for: name).path)")
+                        }
                     case .remotePath:
                         emit("==> remote path")
                         emit("    \(remotePath) OK")
                     case .mounting:
-                        emit("==> sshfs")
+                        emit(connection.protocolKind == .webdav ? "==> WebDAV mount" : "==> sshfs")
                     }
                 }
             )
             emit("MOUNTED \(outcome.mountPoint)")
             emit("  name: \(name)")
-            emit("  sshfs pid: \(outcome.sshfsPID.map(String.init) ?? "?")")
-            emit("  control socket: \(outcome.socketPath)")
-            emit("  log: \(RemoteDrivePaths.sshfsLog(for: name).path)")
+            if let pid = outcome.sshfsPID {
+                emit("  sshfs pid: \(pid)")
+            }
+            if let socketPath = outcome.socketPath {
+                emit("  control socket: \(socketPath)")
+            }
+            let logURL = connection.protocolKind == .webdav
+                ? RemoteDrivePaths.webdavLog(for: name)
+                : RemoteDrivePaths.sshfsLog(for: name)
+            emit("  log: \(logURL.path)")
             emit("按 Ctrl-C 断开。")
             runSupervisor(engine: engine, state: outcome.state)
         } catch let error as MountEngineError {
@@ -701,7 +770,14 @@ struct CLI {
         } else {
             for state in states.sorted(by: { $0.name < $1.name }) {
                 let mounted = MountTable.isMounted(state.mountPoint)
-                let running = state.sshfsPID.map(CleanupService.isProcessRunning) ?? false
+                let running: Bool
+                if let pid = state.sshfsPID {
+                    running = CleanupService.isProcessRunning(pid)
+                } else {
+                    // Native mounts have no app-owned process; the mount table
+                    // is the liveness signal.
+                    running = mounted
+                }
                 emit(
                     "\(state.name)\t\(mounted ? "mounted" : "not-mounted")\t"
                         + "pid=\(state.sshfsPID.map(String.init) ?? "-")\t"

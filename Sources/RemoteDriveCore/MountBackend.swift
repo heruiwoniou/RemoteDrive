@@ -26,6 +26,10 @@ struct MountBackendRequest {
     let connection: Connection
     let mountPoint: String
     let secretProvider: ((AskpassRequest) -> AskpassResponse)?
+    /// Looks up a saved credential for native protocols. The engine defaults it
+    /// to the Keychain (or the ad-hoc secret file); tests inject a closure so
+    /// they never touch the real store.
+    let secretLookup: ((Connection) -> String?)?
     let mountTimeout: TimeInterval
     /// Whether the user accepted the host key shown by the trust sheet.
     let trustNewHostKey: Bool
@@ -52,7 +56,9 @@ enum MountBackendRouter {
         switch request.connection.protocolKind {
         case .ssh, .sftp:
             return SSHMountBackend(request: request)
-        case .webdav, .ftp:
+        case .webdav:
+            return WebDAVBackend(request: request)
+        case .ftp:
             throw MountEngineError.unsupportedProtocol(request.connection.protocolKind)
         }
     }

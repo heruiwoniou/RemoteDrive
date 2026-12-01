@@ -85,7 +85,13 @@ public enum Diagnostics {
                     url: RemoteDrivePaths.masterLog(for: connection.displayName),
                     to: &lines
                 )
-            case .webdav, .ftp:
+            case .webdav:
+                appendLog(
+                    "\(connection.displayName) webdav",
+                    url: RemoteDrivePaths.webdavLog(for: connection.displayName),
+                    to: &lines
+                )
+            case .ftp:
                 break
             }
         }

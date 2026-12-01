@@ -52,6 +52,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Menu-bar icon + menu (connection list, connect/disconnect, connect all/disconnect all, Finder, quit) | Implemented |
 | Main window: connection list, status dots, connect/disconnect/Finder/copy path | Implemented |
 | Add/edit/delete connections (name, host, port, user, path, authentication method, read-only, auto-connect at launch) | Implemented |
+| WebDAV mounts (native NetFS, HTTP/HTTPS, in-memory credentials, `nobrowse`, read-only) | Implemented: the editor offers WebDAV next to SSH/SFTP, the CLI takes `--protocol webdav --webdav-secure true\|false --password-env VAR`, and setup readiness no longer requires FUSE-T/sshfs for native-only profiles (see §5.25) |
 | Connect directly using a host alias from `~/.ssh/config` (HostName/User/Port/IdentityFile/ProxyJump/Include) | Implemented (see §5.10) |
 | Remote path defaults to `~/`, supports `~` and `~/…` (expanded to the remote `$HOME` before mounting) | Implemented (see §5.11) |
 | Host key confirmation sheet (fingerprint list, reject on change) | Implemented |
@@ -885,6 +886,54 @@ with three mounts had six `ssh` processes (two masters plus an `ssh -s sftp` per
 unified log held two of them; `sshfs` and `umount` wrote nothing at all. Absence from that log is not
 evidence that a process never ran — the failure stage has to be inferred from timeouts and from the
 app's own records.
+
+### 5.25 WebDAV mounts run through NetFS, not sshfs
+
+**Problem**: WebDAV has no FUSE-T helper and no sshfs process. It also cannot follow the SSH route
+at all: `mount_webdav` has no in-memory credential parameter, and a URL carrying userinfo is rejected
+with `EINVAL` while exposing the secret in argv. The phase 4 spike measured the system's NetFS route
+and found one more trap: `NetFSMountURLAsync` returns immediately, the mount is usable in under five
+seconds, but the completion block can arrive about 90 seconds later. Waiting for that block would
+stall every WebDAV mount for a minute and a half.
+
+**Solution**: `WebDAVBackend` (routed from `MountBackendRouter`) builds an `http`/`https` URL with
+`URLComponents` — scheme, host, port and path only, never `user` or `password` — and hands
+the user and credential to `NetFSClient` as separate in-memory `CFString` arguments. `NetFSClient`
+calls `NetFSMountURLAsync` with `kNAUIOptionKey = kNAUIOptionNoUI`, `kNetFSAllowLoopbackKey` on
+loopback hosts, `kNetFSMountAtMountDirKey`, `kNetFSSoftMountKey`, and
+`kNetFSMountFlagsKey = MNT_DONTBROWSE | (readOnly ? MNT_RDONLY : 0)`. It waits 15 seconds for the
+completion block; on deadline it calls `NetFSMountURLCancel` and polls `MountTable.isMounted` for up
+to five more seconds, treating an appearing mount as success. Nothing stats or readdirs the mount
+point. Every attempt appends one line (URL, user, mount point, status, elapsed) to
+`<name>-webdav.log`, which `Diagnostics` includes; the credential is never written.
+`WebDAVBackend.prepareForQuit` is a no-op because the detached `remotedrive-unmount` helper owns
+teardown, and `unmount()` uses `CleanupService.forceUnmountAndWait`.
+
+**Credential route**: `MountEngine.secretLookup` defaults to `KeychainStore.password(for:)`,
+which is the same Keychain/0600-file path the app already used. The CLI's `--password-env VAR`
+replaces the lookup with an environment read, so the secret never appears in argv. A missing or empty
+credential fails with `MountEngineError.missingCredentials` before NetFS is called.
+
+**Setup readiness**: `SetupStatus.isReady(for:)` always requires the volume, but requires FUSE-T and
+sshfs only when an SSH/SFTP connection exists (or when the list is empty, so the first-launch wizard
+still installs them). `checkSetup()` now attaches the volume whenever it is missing, independent of
+the dependency check; `autoConnect`, the main window and the setup page pass the connection list.
+
+**Native liveness**: a native run-state file has no `sshfsPID`, so `StaleStateReconciler` treats a
+state as alive when its supervisor process still runs and its mount point is in `MountTable`, and
+`MountEngine.mount` reports `alreadyMounted` for that same case. Without this, `cleanup` or an
+immediate relaunch would mistake a live WebDAV mount for stale and unmount it.
+
+Tests: `WebDAVBackendTests` (URL has no user/credential, `nobrowse` always and `MNT_RDONLY` only when
+read-only, missing credential fails before the injected mount closure runs, a `-6602` status becomes
+a readable WebDAV error) and `SetupStatusTests` (native-only profiles need no FUSE-T/sshfs, SSH/SFTP
+still needs both, the volume is always required). `MountBackendRoutingTests` covers the
+WebDAV/SSH routing and keeps FTP's unsupported error. `Scripts/vm-phase4-webdav-test.sh` starts a
+local WsgiDAV server and checks the mount point/`nobrowse`, read/write, read-only rejection, unmount
+and agent exit, the absent credential in `ps`, and a self-signed HTTPS rejection. NetFS opens its
+`webdav_cert_ui` helper for an untrusted certificate even with `kNAUIOptionNoUI`; the mount never
+appears, and the script dismisses the helper it started so the next attempt is not blocked. That
+helper is a product concern if a user actually points a connection at a self-signed server.
 
 ## 6. Known Gaps
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual

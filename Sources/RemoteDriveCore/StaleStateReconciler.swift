@@ -55,7 +55,7 @@ public enum StaleStateReconciler {
                 report.kept.append(state.name)
                 continue
             }
-            let alive = state.sshfsPID.map(CleanupService.isProcessRunning) ?? false
+            let alive = isStateAlive(state)
             if alive, !force {
                 report.kept.append(state.name)
                 continue
@@ -111,7 +111,7 @@ public enum StaleStateReconciler {
                        state.supervisorPID == protected {
                         return true
                     }
-                    return !force && (state.sshfsPID.map(CleanupService.isProcessRunning) ?? false)
+                    return !force && isStateAlive(state)
                 }
                 .map { MountTable.standardizedPath($0.mountPoint) }
         )
@@ -254,6 +254,18 @@ public enum StaleStateReconciler {
     /// socket. Native mounts have no FUSE-T helper or control socket to clean.
     private static func isSSHFamily(_ state: RunState) -> Bool {
         state.protocolKind == .ssh || state.protocolKind == .sftp
+    }
+
+    /// Whether the state still describes a live mount. SSH-family mounts have
+    /// an sshfs process; native mounts have none, so their supervisor process
+    /// and the mount table are the evidence. Without this a live WebDAV mount
+    /// would look stale, and `cleanup` or a relaunch would tear it down.
+    private static func isStateAlive(_ state: RunState) -> Bool {
+        if let pid = state.sshfsPID {
+            return CleanupService.isProcessRunning(pid)
+        }
+        let supervisorAlive = state.supervisorPID.map(CleanupService.isProcessRunning) ?? false
+        return supervisorAlive && MountTable.isMounted(state.mountPoint)
     }
 
     /// Removes `.sock` files (ControlMaster and askpass sockets) left in the run

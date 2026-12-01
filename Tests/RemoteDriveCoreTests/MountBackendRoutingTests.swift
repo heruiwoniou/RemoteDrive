@@ -126,25 +126,45 @@ struct MountBackendRoutingTests {
         }
     }
 
-    @Test func webDAVAndFTPAreRejectedUntilTheirBackendsLand() throws {
+    @Test func ftpIsRejectedUntilItsBackendLands() throws {
         try RemoteDriveTestEnvironment.withTemporaryHome { _ in
-            for kind in [ConnectionProtocol.webdav, .ftp] {
-                let connection = Connection(
-                    name: "route-\(kind.rawValue)",
-                    host: "example.com",
-                    port: kind == .webdav ? 443 : 21,
-                    username: "me",
-                    remotePath: "/data",
-                    auth: .agent,
-                    protocolKind: kind,
-                    readOnly: kind == .ftp
-                )
-                let engine = MountEngine(connection: connection)
-                #expect(throws: MountEngineError.self) {
-                    try engine.mount(trustNewHostKey: false, ensureVolume: false)
-                }
+            let connection = Connection(
+                name: "route-ftp",
+                host: "example.com",
+                port: 21,
+                username: "me",
+                remotePath: "/data",
+                auth: .agent,
+                protocolKind: .ftp,
+                readOnly: true
+            )
+            let engine = MountEngine(connection: connection)
+            #expect(throws: MountEngineError.self) {
+                try engine.mount(trustNewHostKey: false, ensureVolume: false)
             }
         }
+    }
+
+    @Test func webDAVRoutesToTheWebDAVBackend() throws {
+        let connection = Connection(
+            name: "route-webdav",
+            host: "example.com",
+            port: 443,
+            username: "me",
+            remotePath: "/dav",
+            auth: .password,
+            protocolKind: .webdav
+        )
+        let request = MountBackendRequest(
+            connection: connection,
+            mountPoint: "/tmp/route-webdav",
+            secretProvider: nil,
+            secretLookup: nil,
+            mountTimeout: 5,
+            trustNewHostKey: false
+        )
+        let backend = try MountBackendRouter.makeBackend(for: request)
+        #expect(backend is WebDAVBackend)
     }
 
     @Test func runStateWithoutProtocolDecodesAsSSH() throws {

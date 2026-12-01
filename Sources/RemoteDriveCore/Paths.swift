@@ -168,6 +168,14 @@ public enum RemoteDrivePaths {
         )
     }
 
+    /// Log of the native WebDAV mount attempt (NetFS status, never credentials).
+    public static func webdavLog(for name: String) -> URL {
+        logsDirectory.appendingPathComponent(
+            "\(ConnectionName.sanitize(name))-webdav.log",
+            isDirectory: false
+        )
+    }
+
     public static func masterLog(for name: String) -> URL {
         logsDirectory.appendingPathComponent(
             "\(ConnectionName.sanitize(name))-master.log",

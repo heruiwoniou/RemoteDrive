@@ -256,7 +256,7 @@ struct MainView: View {
             if !model.setup.checked {
                 ProgressView("正在检查环境…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !model.setup.isReady {
+            } else if !model.setup.isReady(for: model.connections) {
                 SetupView(model: model)
             } else {
                 connectionList
@@ -406,9 +406,13 @@ struct ConnectionRow: View {
                             .background(Color.secondary.opacity(0.15), in: Capsule())
                     }
                 }
-                Text("\(connection.destination):\(connection.remotePath)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(
+                    connection.protocolKind == .webdav
+                        ? connection.displayDestination
+                        : "\(connection.destination):\(connection.remotePath)"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 if case .failed(let message) = model.status(for: connection) {
                     Text(message)
                         .font(.caption)
