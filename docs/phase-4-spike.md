@@ -28,7 +28,9 @@ agent behind:
   exit 22 (`EINVAL`), and the tool exposes credentials in argv if they are ever passed that way.
   It is not the product route for WebDAV.
 - Finder's Locations check was deferred: `agent-desktop` is not installed in the guest and was not
-  installed. The `nobrowse` flag in the mount table is the recorded evidence (§3, §4, §5).
+  installed. The `nobrowse` flag in the mount table is the provisional evidence (§3, §4, §5). The
+  manual Finder check is owned by Task 7 Step 6; until then the user must accept the mount-flag
+  evidence as provisional.
 
 ## 2. Test Servers
 
@@ -121,10 +123,11 @@ prompt, and a URL carrying userinfo is rejected anyway. It is not the route for 
 
 ### 3.2 NetFS synchronous
 
-The brief's Swift snippet needed three mechanical fixes to compile with the macOS 26.5 SDK:
-`URL(fileURLWithPath:)` is non-optional; `CFMutableDictionaryRef` was renamed to
-`CFMutableDictionary`; and the dictionary literals must be `NSMutableDictionary` (or another
-toll-free-bridged mutable dictionary). The compiled probe:
+The brief's Swift snippet needed three mechanical fixes to compile with the SDK in use (Command
+Line Tools `MacOSX26.5.sdk`; `xcrun --sdk macosx --show-sdk-version` reports `26.5`, `swiftc`
+reports Swift 6.3.3, on the 26.6.2 OS): `URL(fileURLWithPath:)` is non-optional;
+`CFMutableDictionaryRef` was renamed to `CFMutableDictionary`; and the dictionary literals must be
+`NSMutableDictionary` (or another toll-free-bridged mutable dictionary). The compiled probe:
 
 ```swift
 import Darwin
@@ -187,9 +190,11 @@ This proves the user/password arguments are actually used by NetFS, not ignored.
 
 ### 3.3 NetFS asynchronous + cancel (recommended route)
 
-`NetFSMountURLAsync` with the same options returns immediately (`initial=0`); the mount appears in
-under 5 seconds, but the completion block fires only after ~90 seconds. Cancelling at a 15 second
-deadline is safe:
+The async run used `flags = MNT_DONTBROWSE` (writable; no `MNT_RDONLY`),
+`kNetFSMountAtMountDirKey = true`, `kNetFSSoftMountKey = true`,
+`kNAUIOptionKey = kNAUIOptionNoUI`, and `kNetFSAllowLoopbackKey = true`. It returns immediately
+(`initial=0`); the mount appears in under 5 seconds, but the completion block fires only after
+~90 seconds. Cancelling at a 15 second deadline is safe:
 
 ```text
 initial=0 requestID=Optional(0x...)
@@ -197,6 +202,53 @@ deadline elapsed=15.99; cancelling
 cancel_status=0
 http://127.0.0.1:8080/ on /Volumes/RemoteDrive/spike-webdav (webdav, nodev, noexec, nosuid, nobrowse, mounted by macvm)
 ```
+
+The probe source (`netfs-async2`; `cf()` maps an empty argument to `nil`, which is required for
+the FTP URL-userinfo form):
+
+```swift
+import Darwin
+import Foundation
+import NetFS
+
+let args = CommandLine.arguments
+// args: url user password mountpoint ; "" for user/password means nil
+let url = URL(string: args[1])! as CFURL
+let mountpath = URL(fileURLWithPath: args[4]) as CFURL
+func cf(_ s: String) -> CFString? { s.isEmpty ? nil : (s as CFString) }
+let open = NSMutableDictionary()
+open[kNAUIOptionKey as String] = kNAUIOptionNoUI
+open[kNetFSAllowLoopbackKey as String] = true
+let flags = MNT_DONTBROWSE
+let mount = NSMutableDictionary()
+mount[kNetFSMountAtMountDirKey as String] = true
+mount[kNetFSMountFlagsKey as String] = NSNumber(value: flags)
+mount[kNetFSSoftMountKey as String] = true
+
+var requestID: AsyncRequestID? = nil
+let start = Date()
+let status = NetFSMountURLAsync(url, mountpath, cf(args[2]), cf(args[3]), open, mount, &requestID,
+                                DispatchQueue.main) { status, reqID, mounts in
+    print("callback status=\(status) requestID=\(String(describing: reqID)) elapsed=\(Date().timeIntervalSince(start)) mounts=\(String(describing: mounts))")
+    exit(0)
+}
+print("initial=\(status) requestID=\(String(describing: requestID))")
+DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+    print("deadline elapsed=\(Date().timeIntervalSince(start)); requestID=\(String(describing: requestID))")
+    if let rid = requestID {
+        let cs = NetFSMountURLCancel(rid)
+        print("cancel_status=\(cs)")
+    } else {
+        print("no requestID; nothing to cancel")
+    }
+    exit(0)
+}
+dispatchMain()
+```
+
+The probe itself does not detect the mountpoint. During the spike the shell polled
+`mount | grep spike-webdav` every 5 seconds; the mount was present at `t=5s`. Tasks 5/6 must use
+`MountTable` instead of `mount`/`stat`, per the repository constraint.
 
 After the cancel, `echo post-cancel > post-cancel.txt` succeeded and `cat` returned the content.
 `umount` returned 0 and `pgrep -fl webdavfs_agent` found nothing. A control run without cancel
@@ -207,20 +259,6 @@ delay is specific to the successful WebDAV completion, not to connection setup.
 Recommended shape for Task 5: call `NetFSMountURLAsync`, wait for the mountpoint to appear in
 `MountTable`, then call `NetFSMountURLCancel` and treat the mount as ready. Do not `stat` the mount
 before it appears (repository constraint), and do not block the UI on `NetFSMountURLSync`.
-
-```swift
-// `user` and `credential` are Strings supplied from the UI/keychain.
-var requestID: AsyncRequestID? = nil
-let status = NetFSMountURLAsync(url, mountpath, user as CFString, credential as CFString,
-                                open, mount, &requestID, DispatchQueue.main) { status, _, mounts in
-    // May arrive only after ~90 s for WebDAV; not required for readiness.
-    print("callback status=\(status)")
-}
-if status == 0, let rid = requestID {
-    // After the mountpoint shows up in MountTable (typically < 5 s):
-    NetFSMountURLCancel(rid)   // observed 0; the mount remains usable
-}
-```
 
 ## 4. FTP Results
 
@@ -278,9 +316,26 @@ The agent argv is clean:
 ftpfs_agent -o noautomounted -o nobrowse -o noquarantine -p4 ftp://127.0.0.1:2121/ /Volumes/RemoteDrive/spike-ftp
 ```
 
-While the mount was active, a scan of `ps -axo pid=,command=` for the test credential found no
-process command line containing it (the scan script itself does not carry the URL), and
-`log show` for `ftpfs_agent` found no plaintext credential.
+While the NetFS FTP mount was active, the credential scan was run from a script on the VM so the
+scan command itself did not carry the URL. Exact pipeline and output:
+
+```bash
+ps -axo pid=,command= | grep -F 'test:test' | grep -v grep
+echo "exit=$?"
+# observed: no output, exit=1
+
+# same pipeline re-run after cleanup
+ps -axo pid=,command= | grep -F 'test:test' | grep -v grep
+echo "exit=$?"
+# observed: no output, exit=1
+
+log show --last 90m --info --debug --style compact --predicate 'process == "ftpfs_agent"' | grep -F 'test:test'
+echo "exit=$?"
+# observed: no output, exit=1
+```
+
+The unified-log predicate returned 0 `ftpfs_agent` records in the window, so this check is weaker
+than searching populated logs; the primary evidence is the clean `ftpfs_agent` argv above.
 
 Credential-argument variants:
 
@@ -289,7 +344,7 @@ Credential-argument variants:
 | URL userinfo + `nil` user/password | `status=0`, mount created |
 | URL userinfo + explicit user/password | `status=1`, no mount |
 | URL without userinfo + explicit user/password | `status=1`, no mount |
-| URL without userinfo + `nil` user/password | `-6600` (bad URL), no mount |
+| URL without userinfo + `nil` user/password | `-6600` (`kNetAuthErrorInternal` per `NetFS.h`), no mount |
 
 So NetFS FTP needs the credential embedded in the URL object; the user/password
 parameters are not a viable FTP credential path on this host. The URL is constructed in memory and
@@ -308,7 +363,8 @@ characters in real credentials will need percent-encoding when the URL is built 
 ## 6. Finder Locations Check
 
 `agent-desktop` is not installed in the guest and was not installed. The manual "does `spike-webdav`
-appear in Finder's Locations" check is therefore **deferred**. Recorded evidence for `nobrowse` is
+appear in Finder's Locations" check is therefore **deferred**. The manual check is owned by Task 7
+Step 6; until then the user must accept the mount-flag evidence as provisional. That evidence is
 the mount flag itself (`nobrowse` appears only when set, and both `mount_webdav -o nobrowse` and the
 NetFS `MNT_DONTBROWSE` bit produce it).
 
@@ -323,6 +379,8 @@ NetFS `MNT_DONTBROWSE` bit produce it).
   rule against "URL userinfo" covers this in-process form, Task 6 must stop and ask the user
   whether to accept rclone as a guided-install dependency; rclone was not installed or tested in
   this spike. If the in-process URL is acceptable, NetFS can serve both protocols.
+- **FTP URL handling**: the in-memory FTP URL containing the credential must never be written to
+  `connections.json`, a log, the diagnostics report, or a process argv.
 - **Never** use `mount_ftp` (credential in argv) or `mount_webdav` with userinfo (exit 22 and
   argv exposure).
 - Product unmount must continue to go through `remotedrive-unmount`; this spike used `umount`
@@ -337,4 +395,4 @@ NetFS `MNT_DONTBROWSE` bit produce it).
 - `NetFSMountURLSync` / async completion against a healthy WebDAV server — blocks ~90 s before
   `status=0`; the mount is already usable at ~5 s.
 - FTP with explicit user/password parameters — `status=1`, no mount.
-- FTP with no URL userinfo and `nil` credentials — `-6600` (bad URL).
+- FTP with no URL userinfo and `nil` credentials — `-6600` (`kNetAuthErrorInternal` per `NetFS.h`).
