@@ -604,7 +604,7 @@ git commit -m "Mount FTP servers read-only"
 - Modify: `Sources/RemoteDriveApp/AppModel.swift`
 - Modify: `Sources/RemoteDriveCore/Diagnostics.swift`
 - Modify: `Resources/en.lproj/Localizable.strings`, `Resources/zh-Hans.lproj/Localizable.strings`
-- Modify: `docs/phase-2-app.md`, `docs/maintenance.md`, `docs/roadmap.md`, `README.md`, `README.zh-CN.md`
+- Modify: `docs/phase-2-app.md`, `docs/maintenance.md`, `docs/roadmap.md`, `docs/phase-1-cli.md`, `README.md`, `README.zh-CN.md`
 - Test: `Tests/RemoteDriveCoreTests/MountBackendRoutingTests.swift`, `DiagnosticsTests.swift`
 
 **Interfaces:**
