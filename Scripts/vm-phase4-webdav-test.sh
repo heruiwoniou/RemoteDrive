@@ -76,9 +76,11 @@ clean_mount_point() { # only touch the directory when it is not a mount
   rmdir "$VOL/$name" 2>/dev/null
 }
 
-# A self-signed HTTPS mount makes NetFS open its certificate helper, which
-# outlives the failed mount request and blocks later NetFS mounts until it is
-# dismissed. The test only kills helpers it started itself.
+# A self-signed HTTPS mount used to make NetFS open its certificate helper,
+# which outlived the failed mount request and blocked later NetFS mounts until
+# it was dismissed. The app now refuses the certificate before NetFS sees the
+# URL, so the test asserts no helper appears and keeps this kill only as a
+# cleanup safety net.
 stop_new_cert_ui() {
   local pid
   for pid in $(pgrep -f webdav_cert_ui 2>/dev/null); do
@@ -285,11 +287,13 @@ else
   wait "$TLS_PID"; TLS_RC=$?
   check "$TLS_RC" 1 "self-signed HTTPS mount exit code"
 fi
+CERT_UI_AFTER=" $(pgrep -f webdav_cert_ui 2>/dev/null | tr '\n' ' ')"
+check "$CERT_UI_AFTER" "$CERT_UI_BEFORE" "no webdav_cert_ui helper is spawned"
 stop_new_cert_ui
 sleep 1
 check "$(mount | grep -c "on $VOL/$TLS_NAME ")" 0 "self-signed mount is absent"
-grep -q "WebDAV 挂载失败\|NetFS" "/tmp/rd-$TLS_NAME.log" \
-  && ok "failure names the WebDAV/NetFS error" \
+grep -q "证书不受信任" "/tmp/rd-$TLS_NAME.log" \
+  && ok "failure names the untrusted certificate" \
   || bad "failure message unclear: $(tail -1 "/tmp/rd-$TLS_NAME.log")"
 
 echo

@@ -138,7 +138,10 @@ changes with real input.
   unmount, not another instance. `MountEngine.liveOwner` treats it as stale so reconnect reaches the stale-mount
   recovery (`MountPointProbe` → `staleMount` → `clearLeftoverMount`); SSH liveness still comes from `sshfsPID`.
 - Uninterruptible kernel calls cannot be time-limited from inside the process, so `remotedrive-unmount` has a
-  180-second watchdog: on timeout it logs and calls `_exit(1)`, leaving no zombie helper.
+  watchdog: on timeout it logs and calls `_exit(1)`, leaving no zombie helper. The budget is not fixed —
+  `StaleStateReconciler.helperWatchdogSeconds(nativeStateCount:)` gives 180 seconds plus one 120-second native
+  budget per additional native state, because native states are unmounted one after another and a fixed 180
+  seconds could kill the sweep mid-way (issue #27). Keep it derived from those two constants, not hard-coded.
 
 **FUSE-T helper identification**
 
@@ -186,6 +189,11 @@ changes with real input.
   `MountEngine.mount(mountTimeout:)` / `--timeout`, default 15 s), polls `MountTable` between
   completion checks, and cancels at the deadline; never wait synchronously for the callback on the
   main thread.
+- An untrusted HTTPS certificate is refused by `TLSTrust.verifySystemTrust` before NetFS is called
+  (`WebDAVBackend` runs it only for `https`). Never hand NetFS a certificate the system does not
+  trust: it ignores `kNAUIOptionNoUI`, spawns `webdav_cert_ui`, and a click there accepts the
+  certificate for later mounts. The preflight must keep passing every non-certificate outcome
+  (refused connection, timeout, 401/404) through to NetFS.
 - `SetupStatus.canContinueWithoutSSHDependencies` is the first-launch escape hatch: with the volume
   ready and only FUSE-T/sshfs missing, the setup page offers 「继续（无需 SSH）」 and the main window
   opens for WebDAV/FTP. Never gate native connections on the SSH pair.

@@ -31,6 +31,7 @@ public enum MountEngineError: Error, CustomStringConvertible {
     case unsupportedProtocol(ConnectionProtocol)
     case missingCredentials
     case webDAVMount(String)
+    case untrustedCertificate(host: String)
     case ftpMount(String)
 
     public var description: String {
@@ -68,6 +69,8 @@ public enum MountEngineError: Error, CustomStringConvertible {
             return "缺少凭据：请先为该连接保存密码"
         case .webDAVMount(let detail):
             return "WebDAV 挂载失败：\(detail)"
+        case .untrustedCertificate(let host):
+            return "WebDAV 服务器证书不受信任：\(host)。请先将签发该证书的 CA 加入系统钥匙串，或改用 http 连接。"
         case .ftpMount(let detail):
             return "FTP 挂载失败：\(detail)"
         }

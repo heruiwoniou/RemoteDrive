@@ -928,6 +928,18 @@ which is the same Keychain/0600-file path the app already used. The CLI's `--pas
 replaces the lookup with an environment read, so the secret never appears in argv. A missing or empty
 credential fails with `MountEngineError.missingCredentials` before NetFS is called.
 
+**Certificate preflight**: NetFS ignores `kNAUIOptionNoUI` for an untrusted certificate and spawns
+`webdav_cert_ui`; the mount never appears, and a user who clicks through the helper silently accepts
+the certificate for every later mount. `WebDAVBackend` therefore calls `TLSTrust.verifySystemTrust`
+for `https` URLs before NetFS sees them: a `HEAD` request over an ephemeral `URLSession` with the
+system trust store, a five-second cap, and a classification that turns the server-certificate
+`URLError` codes (untrusted, bad date, not yet valid, unknown root) into
+`MountEngineError.untrustedCertificate(host:)`. Everything else — `http`, a refused connection, a
+timeout, a 401/404 answer — is left to NetFS, so the preflight can never refuse a mount that would
+have worked. The refusal is logged to `<name>-webdav.log` without the credential, and no
+`webdav_cert_ui` process is spawned. Self-signed servers therefore need their CA in the system
+keychain (or `http`), which is the intended fix rather than a prompt.
+
 **Setup readiness**: `SetupStatus.isReady(for:)` always requires the volume, but requires FUSE-T and
 sshfs only when an SSH/SFTP connection exists (or when the list is empty, so the first-launch wizard
 still installs them). `checkSetup()` now attaches the volume whenever it is missing, independent of
@@ -949,16 +961,19 @@ immediate relaunch would mistake a live WebDAV mount for stale and unmount it.
 
 Tests: `WebDAVBackendTests` (URL has no user/credential, `nobrowse` always and `MNT_RDONLY` only when
 read-only, missing credential fails before the injected mount closure runs, a `-6602` status becomes
-a readable WebDAV error) and `SetupStatusTests` (native-only profiles need no FUSE-T/sshfs, SSH/SFTP
-still needs both, the volume is always required, and the continue path is offered only while the
-volume is ready and the missing prerequisite is the SSH pair). `MountBackendRoutingTests` covers the
+a readable WebDAV error, `https` is trust-checked before NetFS, `http` never enters the trust path,
+and an untrusted certificate stops the mount with an error naming the host), `TLSTrustTests` (the
+server-certificate `URLError` codes are classified as certificate failures while refused
+connections/timeouts are not, `http` is not checked, and the failure names the host) and
+`SetupStatusTests` (native-only profiles need no FUSE-T/sshfs, SSH/SFTP still needs both, the volume
+is always required, and the continue path is offered only while the volume is ready and the missing
+prerequisite is the SSH pair). `MountBackendRoutingTests` covers the
 WebDAV/SSH routing and the FTP routing added in §5.26, and `NetFSCompletionWaitTests` pins the early
 mount-table poll, completion precedence and deadline. `Scripts/vm-phase4-webdav-test.sh` starts a
 local WsgiDAV server and checks the mount point/`nobrowse`, read/write, read-only rejection, unmount
-and agent exit, the absent credential in `ps`, and a self-signed HTTPS rejection. NetFS opens its
-`webdav_cert_ui` helper for an untrusted certificate even with `kNAUIOptionNoUI`; the mount never
-appears, and the script dismisses the helper it started so the next attempt is not blocked. That
-helper is a product concern if a user actually points a connection at a self-signed server.
+and agent exit, the absent credential in `ps`, and a self-signed HTTPS rejection: the mount exits
+non-zero with the certificate error, no `webdav_cert_ui` helper is spawned, and no sub-mount is left
+behind.
 
 ### 5.26 FTP mounts are read-only and carry the credential only in memory
 
@@ -1081,12 +1096,16 @@ therefore could not clear the sub-mount with the short SSH/FUSE-T retry window. 
 mount there is no state file to name the protocol: a `webdav` fstype identifies WebDAV, while NetFS
 FTP reports `nfs` (the same fstype as a FUSE-T sshfs sub-mount, `docs/phase-4-spike.md` §4.2), so FTP
 is identified by its `ftp://` mount source and the absence of an sshfs owner. SSH-family mounts keep
-the requested budget.
+the requested budget. Because the helper unmounts native states one at a time, its watchdog is sized
+from the number of native states: `StaleStateReconciler.helperWatchdogSeconds(nativeStateCount:)` is
+180 seconds plus one more 120-second budget per native state beyond the first, so a sweep can no
+longer be killed halfway through and leave a sub-mount (and its run state) for the next launch.
 `DiskArbitrationUnmount` also keeps its callback context alive with `passRetained`/`takeRetainedValue`:
 the DiskArbitration callback can fire after the 8-second caller timeout and the worker's reference is
 gone, which crashed the helper with EXC_BAD_ACCESS (`remotedrive-unmount-2026-12-01-035059.ips`).
-Test: `StaleStateReconcilerTests.nativeMountsGetALongerUnmountBudget`. VM evidence: a launch → quit →
-relaunch round with an autoConnect WebDAV and an autoConnect read-only FTP connection (see
+Tests: `StaleStateReconcilerTests.nativeMountsGetALongerUnmountBudget` and
+`StaleStateReconcilerTests.theHelperWatchdogCoversEveryNativeUnmountBudget`. VM evidence: a launch →
+quit → relaunch round with an autoConnect WebDAV and an autoConnect read-only FTP connection (see
 `docs/phase-4-spike.md` and the fix report) now leaves no sub-mounts, agents, or run state behind.
 
 ## 6. Known Gaps

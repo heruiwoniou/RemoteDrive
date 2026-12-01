@@ -144,9 +144,19 @@ if options.delay > 0 {
 // inside (a stuck `readdir` or `hdiutil` used to leave this helper running for
 // minutes). Never outlive the job: log it and exit so the next launch and the
 // user see a clear failure instead of a zombie process.
+//
+// The budget is not fixed: each native NetFS state may hold `umount -f` for its
+// full 120-second retry budget, so the watchdog must cover every one of them or
+// it would kill the sweep and leave a sub-mount behind (issue #27).
+let nativeStateCount = ((try? RunStateStore.loadAll()) ?? [])
+    .filter { $0.protocolKind.isNative }
+    .count
+let watchdogSeconds = StaleStateReconciler.helperWatchdogSeconds(
+    nativeStateCount: nativeStateCount
+)
 let watchdog = Thread {
-    Thread.sleep(forTimeInterval: 180)
-    HelperLog.write("watchdog: still running after 180s, exiting")
+    Thread.sleep(forTimeInterval: watchdogSeconds)
+    HelperLog.write("watchdog: still running after \(Int(watchdogSeconds))s, exiting")
     _exit(1)
 }
 watchdog.stackSize = 128 * 1024
