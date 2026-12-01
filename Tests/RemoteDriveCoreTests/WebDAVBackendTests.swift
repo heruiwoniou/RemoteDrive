@@ -39,6 +39,7 @@ struct WebDAVBackendTests {
             connection: connection,
             mountPoint: mountPoint,
             secretLookup: { _ in secret },
+            log: { _ in },
             mount: mount
         )
     }

@@ -399,16 +399,29 @@ struct ConnectionEditor: View {
                     Text("SSH").tag(ConnectionProtocol.ssh)
                     Text("SFTP").tag(ConnectionProtocol.sftp)
                     Text("WebDAV").tag(ConnectionProtocol.webdav)
+                    Text("FTP").tag(ConnectionProtocol.ftp)
                 }
 
-                if protocolKind == .webdav {
+                if protocolKind.isNative {
                     TextField("主机", text: $host, prompt: Text("example.com"))
                     TextField("端口", text: $port)
-                    Toggle("使用 HTTPS", isOn: $webdavSecure)
-                    TextField("路径", text: $remotePath, prompt: Text("/dav"))
+                    if protocolKind == .webdav {
+                        Toggle("使用 HTTPS", isOn: $webdavSecure)
+                    }
+                    TextField(
+                        "路径",
+                        text: $remotePath,
+                        prompt: Text(protocolKind == .webdav ? "/dav" : "/pub")
+                    )
                     TextField("用户名", text: $username)
                     SecureField("密码", text: $password)
                     Toggle("保存到钥匙串", isOn: $savePassword)
+                    if protocolKind == .ftp {
+                        Text("FTP 使用明文传输，请仅用于可信网络")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 } else {
                     Picker("连接方式", selection: $useSSHConfig) {
                         Text("手动填写").tag(false)
@@ -484,6 +497,7 @@ struct ConnectionEditor: View {
                 }
 
                 Toggle("只读挂载", isOn: $readOnly)
+                    .disabled(protocolKind == .ftp)
                 Toggle("启动时自动连接", isOn: $autoConnect)
             }
             .formStyle(.grouped)
@@ -514,14 +528,23 @@ struct ConnectionEditor: View {
             }
         }
         .onChange(of: protocolKind) { kind in
-            // Keep the defaults plausible when the protocol changes: 443 is
-            // the WebDAV HTTPS port and WebDAV paths are absolute.
-            if kind == .webdav {
+            // Keep the defaults plausible when the protocol changes: native
+            // protocols use absolute paths and fixed ports (443 WebDAV,
+            // 21 FTP), and FTP is always read-only.
+            if kind.isNative {
                 useSSHConfig = false
-                if port == "22" { port = "443" }
+                switch kind {
+                case .webdav:
+                    if port == "22" || port == "21" { port = "443" }
+                case .ftp:
+                    readOnly = true
+                    if port == "22" || port == "443" { port = "21" }
+                default:
+                    break
+                }
                 if remotePath == "~/" || remotePath.isEmpty { remotePath = "/" }
             } else {
-                if port == "443" { port = "22" }
+                if port == "443" || port == "21" { port = "22" }
                 if remotePath == "/" { remotePath = "~/" }
             }
         }
@@ -542,7 +565,7 @@ struct ConnectionEditor: View {
         authKind = connection.auth.kind == .sshConfig ? .agent : connection.auth.kind
         keyPath = connection.auth.keyPath ?? ""
         webdavSecure = connection.webdavSecure
-        readOnly = connection.readOnly
+        readOnly = connection.protocolKind == .ftp ? true : connection.readOnly
         autoConnect = connection.autoConnect
         if useSSHConfig {
             sshConfigHosts = SSHConfig.aliases()
@@ -598,11 +621,11 @@ struct ConnectionEditor: View {
         updated.name = trimmedName
         updated.protocolKind = protocolKind
         updated.remotePath = remotePath
-        updated.readOnly = readOnly
+        updated.readOnly = protocolKind == .ftp ? true : readOnly
         updated.autoConnect = autoConnect
         updated.updatedAt = Date()
 
-        if protocolKind == .webdav {
+        if protocolKind.isNative {
             guard let portValue = Int(port) else {
                 errorMessage = localized("端口必须是数字")
                 return
@@ -615,7 +638,9 @@ struct ConnectionEditor: View {
             updated.port = portValue
             updated.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
             updated.remotePath = path
-            updated.webdavSecure = webdavSecure
+            if protocolKind == .webdav {
+                updated.webdavSecure = webdavSecure
+            }
             updated.auth = .password
         } else if useSSHConfig {
             let alias = sshAlias.trimmingCharacters(in: .whitespacesAndNewlines)

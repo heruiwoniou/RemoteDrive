@@ -407,7 +407,7 @@ struct ConnectionRow: View {
                     }
                 }
                 Text(
-                    connection.protocolKind == .webdav
+                    connection.protocolKind.isNative
                         ? connection.displayDestination
                         : "\(connection.destination):\(connection.remotePath)"
                 )

@@ -2,12 +2,23 @@ import Darwin
 import Foundation
 import NetFS
 
-/// One WebDAV mount handed to `NetFSClient`.
+/// One NetFS mount handed to `NetFSClient` (WebDAV or FTP).
 ///
-/// The credential is carried beside the URL, never inside it: NetFS takes the
-/// user and password as in-memory `CFString` arguments, and a URL
-/// carrying userinfo would put the secret into any process or log that prints
-/// the URL.
+/// WebDAV carries the credential beside the URL: NetFS takes the user and
+/// password as separate in-memory `CFString` arguments, and a URL
+/// with userinfo would leak the secret to anything that prints it.
+///
+/// FTP is different: the spike showed NetFS mounts `ftp://` only when the
+/// credential is in the URL userinfo, and that the separate-argument form
+/// returns status 1. `credentialPlacement` makes that difference explicit.
+/// `url` itself always stays clean; `urlWithCredential` is the only place the
+/// secret enters a URL, and the caller must pass it straight to NetFS and
+/// never log it.
+enum CredentialPlacement: Equatable {
+    case separateArguments
+    case urlUserinfo
+}
+
 struct MountRequest {
     let url: URL
     let user: String
@@ -17,17 +28,38 @@ struct MountRequest {
     /// Log file for the attempt. Optional so tests can mount without touching
     /// the log directory.
     let logURL: URL?
+    /// How the credential reaches NetFS. WebDAV uses the default; FTP passes
+    /// `.urlUserinfo`.
+    var credentialPlacement: CredentialPlacement = .separateArguments
+    /// Protocol name used in log lines and error text ("WebDAV", "FTP").
+    var label: String = "WebDAV"
 
     /// Mount flags for `kNetFSMountFlagsKey`. `nobrowse` keeps the mount out of
-    /// Finder's sidebar; read-only is enforced by the kernel, not by WebDAV.
+    /// Finder's sidebar. FTP mounts are read-only by construction; forcing the
+    /// flag here on top of the backend's own decision is defence in depth.
     var mountFlags: Int32 {
         var flags = MNT_DONTBROWSE
-        if readOnly { flags |= MNT_RDONLY }
+        if readOnly || credentialPlacement == .urlUserinfo { flags |= MNT_RDONLY }
         return flags
+    }
+
+    /// The URL handed to `NetFSMountURLAsync`. Only an FTP request embeds the
+    /// userinfo; the result must never be logged, saved, or passed to a
+    /// process. URLComponents percent-encodes reserved characters in the
+    /// userinfo, which covers credentials containing `@` or `:`.
+    var urlWithCredential: URL {
+        guard credentialPlacement == .urlUserinfo else { return url }
+        guard var components = URLComponents(
+            url: url,
+            resolvingAgainstBaseURL: false
+        ) else { return url }
+        components.user = user
+        components.password = password
+        return components.url ?? url
     }
 }
 
-/// The system NetFS route for WebDAV (`NetFSMountURLAsync`).
+/// The system NetFS route for native mounts (WebDAV and FTP).
 ///
 /// `NetFSMountURLSync` and `NetFSMountURLCancel` behave as documented in
 /// `docs/phase-4-spike.md`: the completion callback can arrive roughly 90 s
@@ -82,6 +114,21 @@ enum NetFSClient {
         ]
     }
 
+    /// The one-line summary logged when a native mount starts. Exposed so
+    /// backends can write it before handing control to `mount`; the URL is
+    /// the clean one and the credential never appears here.
+    static func startMessage(for request: MountRequest) -> String {
+        "\(request.label) mount start url=\(request.url.absoluteString) "
+            + "user=\(request.user) mount=\(request.mountPoint)"
+    }
+
+    /// Appends the start line to the request's log. Backends call this before
+    /// `mount`; tests inject a capturing logger so they never touch the log
+    /// directory.
+    static func logStart(for request: MountRequest) {
+        record(startMessage(for: request), for: request)
+    }
+
     /// Mounts `request` and returns once the mount point is in `MountTable`
     /// (or NetFS reported success before the deadline).
     static func mount(
@@ -90,8 +137,6 @@ enum NetFSClient {
         pollTimeout: TimeInterval = 5
     ) throws {
         let started = Date()
-        record("WebDAV mount start url=\(request.url.absoluteString) "
-               + "user=\(request.user) mount=\(request.mountPoint)", for: request)
 
         let openOptions = NSMutableDictionary()
         openOptions[kNAUIOptionKey as String] = kNAUIOptionNoUI
@@ -111,16 +156,26 @@ enum NetFSClient {
             true
         )
 
+        // FTP needs the credential in the URL userinfo; WebDAV needs it as
+        // separate arguments. Only the FTP URL carries the secret and it is
+        // never logged.
+        let userArgument: CFString? = request.credentialPlacement == .separateArguments
+            ? (request.user as CFString)
+            : nil
+        let credentialArgument: CFString? = request.credentialPlacement == .separateArguments
+            ? (request.password as CFString)
+            : nil
+
         let completion = CompletionBox()
         let finished = DispatchSemaphore(value: 0)
         let queue = DispatchQueue(label: "com.remotedrive.netfs.mount")
         var requestID: AsyncRequestID?
 
         let initialStatus = NetFSMountURLAsync(
-            request.url as CFURL,
+            request.urlWithCredential as CFURL,
             mountPath,
-            request.user as CFString,
-            request.password as CFString,
+            userArgument,
+            credentialArgument,
             openOptions,
             mountOptions,
             &requestID,
@@ -133,7 +188,7 @@ enum NetFSClient {
         if initialStatus != 0 {
             let code = Int32(initialStatus)
             record(
-                "WebDAV mount failed url=\(request.url.absoluteString) "
+                "\(request.label) mount failed url=\(request.url.absoluteString) "
                     + "status=\(code) \(MountError.describe(status: code)) "
                     + "elapsed=\(elapsed(since: started))",
                 for: request
@@ -145,14 +200,14 @@ enum NetFSClient {
             let status = completion.status ?? 0
             if status == 0 {
                 record(
-                    "WebDAV mount ready url=\(request.url.absoluteString) status=0 "
+                    "\(request.label) mount ready url=\(request.url.absoluteString) status=0 "
                         + "elapsed=\(elapsed(since: started))",
                     for: request
                 )
                 return
             }
             record(
-                "WebDAV mount failed url=\(request.url.absoluteString) "
+                "\(request.label) mount failed url=\(request.url.absoluteString) "
                     + "status=\(status) \(MountError.describe(status: status)) "
                     + "elapsed=\(elapsed(since: started))",
                 for: request
@@ -170,7 +225,7 @@ enum NetFSClient {
         while Date() < deadline {
             if MountTable.isMounted(request.mountPoint) {
                 record(
-                    "WebDAV mount ready url=\(request.url.absoluteString) status=0 "
+                    "\(request.label) mount ready url=\(request.url.absoluteString) status=0 "
                         + "(cancelled at deadline) elapsed=\(elapsed(since: started))",
                     for: request
                 )
@@ -184,14 +239,14 @@ enum NetFSClient {
         if let status = completion.status {
             if status == 0 {
                 record(
-                    "WebDAV mount ready url=\(request.url.absoluteString) status=0 "
+                    "\(request.label) mount ready url=\(request.url.absoluteString) status=0 "
                         + "(late completion) elapsed=\(elapsed(since: started))",
                     for: request
                 )
                 return
             }
             record(
-                "WebDAV mount failed url=\(request.url.absoluteString) "
+                "\(request.label) mount failed url=\(request.url.absoluteString) "
                     + "status=\(status) \(MountError.describe(status: status)) "
                     + "elapsed=\(elapsed(since: started))",
                 for: request
@@ -200,7 +255,7 @@ enum NetFSClient {
         }
 
         record(
-            "WebDAV mount timed out url=\(request.url.absoluteString) "
+            "\(request.label) mount timed out url=\(request.url.absoluteString) "
                 + "elapsed=\(elapsed(since: started))",
             for: request
         )
@@ -218,8 +273,8 @@ enum NetFSClient {
         String(format: "%.1fs", Date().timeIntervalSince(start))
     }
 
-    /// Appends one line to the WebDAV log. The URL never carries userinfo and
-    /// the credential is not part of any message.
+    /// Appends one line to the native-mount log. The URL never carries
+    /// userinfo and the credential is not part of any message.
     private static func record(_ message: String, for request: MountRequest) {
         guard let url = request.logURL else { return }
         LogRotation.rotateIfNeeded(url)

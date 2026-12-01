@@ -166,13 +166,14 @@ struct CLI {
                   管理 RemoteDrive sparsebundle。
 
               mount --name N --host H --user U --path P
-                    [--port P] [--key PATH] [--protocol ssh|sftp|webdav] [--trust-host-key]
+                    [--port P] [--key PATH] [--protocol ssh|sftp|webdav|ftp] [--trust-host-key]
                     [--read-only] [--no-reconnect] [--askpass-from-env VAR]
                     [--webdav-secure true|false] [--password-env VAR]
                   建立 ControlMaster、预检远端路径并挂载 sshfs。
                   默认使用 SSH agent；--key 指定私钥。
-                  --protocol 选择协议：ssh（默认）、sftp 或 webdav。
-                  WebDAV 用 --webdav-secure（默认 true）选择 https，凭据从
+                  --protocol 选择协议：ssh（默认）、sftp、webdav 或 ftp。
+                  WebDAV 用 --webdav-secure（默认 true）选择 https；FTP 固定只读
+                  （明文传输，仅用于可信网络）。两种原生协议的凭据都从
                   --password-env 指定的环境变量读取，不经过命令行参数。
 
               mount --name N --ssh-config ALIAS --path P [options]
@@ -551,9 +552,8 @@ struct CLI {
         let timeout = Double(parsed.value("timeout") ?? "10") ?? 10
         let serverAliveInterval = Int(parsed.value("server-alive-interval") ?? "15") ?? 15
         let protocolName = parsed.value("protocol") ?? "ssh"
-        guard let protocolKind = ConnectionProtocol(rawValue: protocolName),
-              protocolKind != .ftp else {
-            emitError("--protocol 只支持 ssh、sftp 或 webdav")
+        guard let protocolKind = ConnectionProtocol(rawValue: protocolName) else {
+            emitError("--protocol 只支持 ssh、sftp、webdav 或 ftp")
             return 2
         }
 
@@ -571,14 +571,28 @@ struct CLI {
         }
 
         let connection: Connection
-        if protocolKind == .webdav {
+        if protocolKind.isNative {
             guard parsed.value("ssh-config") == nil, parsed.value("key") == nil else {
-                emitError("webdav 不支持 --ssh-config 或 --key")
+                emitError("\(protocolKind.rawValue) 不支持 --ssh-config 或 --key")
                 return 2
+            }
+            if protocolKind == .ftp {
+                // Host-key trust and the askpass helper are SSH-only; an FTP
+                // secret comes from --password-env.
+                guard !parsed.flags.contains("trust-host-key"),
+                      parsed.value("askpass-from-env") == nil else {
+                    emitError("ftp 不支持 --trust-host-key 或 --askpass-from-env")
+                    return 2
+                }
             }
             let host = try parsed.required("host")
             let username = try parsed.required("user")
-            let defaultPort = webdavSecure ? 443 : 80
+            let defaultPort: Int
+            switch protocolKind {
+            case .ftp: defaultPort = 21
+            case .webdav: defaultPort = webdavSecure ? 443 : 80
+            default: defaultPort = 22
+            }
             let port = Int(parsed.value("port") ?? "\(defaultPort)") ?? defaultPort
             connection = Connection(
                 name: name,
@@ -587,9 +601,11 @@ struct CLI {
                 username: username,
                 remotePath: remotePath,
                 auth: .password,
-                protocolKind: .webdav,
+                protocolKind: protocolKind,
                 webdavSecure: webdavSecure,
-                readOnly: readOnly,
+                // FTP is read-only by construction; validation rejects a
+                // writable FTP connection.
+                readOnly: protocolKind == .ftp ? true : readOnly,
                 reconnect: reconnect,
                 serverAliveInterval: serverAliveInterval
             )
@@ -668,8 +684,8 @@ struct CLI {
                     case .hostKey:
                         emit("==> host key")
                     case .connecting:
-                        if connection.protocolKind == .webdav {
-                            emit("==> WebDAV")
+                        if connection.protocolKind.isNative {
+                            emit(connection.protocolKind == .ftp ? "==> FTP" : "==> WebDAV")
                             emit("    \(connection.displayDestination)")
                         } else {
                             emit("==> SSH ControlMaster")
@@ -679,7 +695,13 @@ struct CLI {
                         emit("==> remote path")
                         emit("    \(remotePath) OK")
                     case .mounting:
-                        emit(connection.protocolKind == .webdav ? "==> WebDAV mount" : "==> sshfs")
+                        if connection.protocolKind == .ftp {
+                            emit("==> FTP mount")
+                        } else if connection.protocolKind == .webdav {
+                            emit("==> WebDAV mount")
+                        } else {
+                            emit("==> sshfs")
+                        }
                     }
                 }
             )
@@ -691,9 +713,15 @@ struct CLI {
             if let socketPath = outcome.socketPath {
                 emit("  control socket: \(socketPath)")
             }
-            let logURL = connection.protocolKind == .webdav
-                ? RemoteDrivePaths.webdavLog(for: name)
-                : RemoteDrivePaths.sshfsLog(for: name)
+            let logURL: URL
+            switch connection.protocolKind {
+            case .ssh, .sftp:
+                logURL = RemoteDrivePaths.sshfsLog(for: name)
+            case .webdav:
+                logURL = RemoteDrivePaths.webdavLog(for: name)
+            case .ftp:
+                logURL = RemoteDrivePaths.ftpLog(for: name)
+            }
             emit("  log: \(logURL.path)")
             emit("按 Ctrl-C 断开。")
             runSupervisor(engine: engine, state: outcome.state)

@@ -176,6 +176,14 @@ public enum RemoteDrivePaths {
         )
     }
 
+    /// Log of the native FTP mount attempt (NetFS status, never credentials).
+    public static func ftpLog(for name: String) -> URL {
+        logsDirectory.appendingPathComponent(
+            "\(ConnectionName.sanitize(name))-ftp.log",
+            isDirectory: false
+        )
+    }
+
     public static func masterLog(for name: String) -> URL {
         logsDirectory.appendingPathComponent(
             "\(ConnectionName.sanitize(name))-master.log",

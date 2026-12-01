@@ -33,6 +33,18 @@ public struct ConnectionAuth: Codable, Equatable, Sendable {
 
 public enum ConnectionProtocol: String, Codable, CaseIterable, Sendable {
     case ssh, sftp, webdav, ftp
+
+    /// sshfs + OpenSSH own these; they need FUSE-T, sshfs, and the SSH
+    /// ControlMaster.
+    public var isSSHFamily: Bool {
+        self == .ssh || self == .sftp
+    }
+
+    /// System NetFS owns these mounts; they have no helper process and no
+    /// ControlMaster.
+    public var isNative: Bool {
+        self == .webdav || self == .ftp
+    }
 }
 
 public struct Connection: Codable, Identifiable, Equatable, Sendable {
@@ -177,7 +189,7 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         if ConnectionName.sanitize(name).isEmpty {
             throw ConnectionValidationError.invalidName
         }
-        let sshFamily = protocolKind == .ssh || protocolKind == .sftp
+        let sshFamily = protocolKind.isSSHFamily
         if let alias = configAlias {
             // Only the SSH-family protocols get to use a `~/.ssh/config` alias.
             guard sshFamily, SSHConfig.isValidAlias(alias) else {

@@ -63,13 +63,11 @@ struct SetupStatus {
     var volumeIssue: String?
     var checked = false
 
-    /// FUSE-T and sshfs are only needed by the SSH family. WebDAV mounts run on
-    /// the system's NetFS stack. The empty list means first launch, which keeps
-    /// the guided install wizard as before.
+    /// FUSE-T and sshfs are only needed by the SSH family. WebDAV/FTP mounts
+    /// run on the system's NetFS stack. The empty list means first launch,
+    /// which keeps the guided install wizard as before.
     func requiresSSHDependencies(for connections: [Connection]) -> Bool {
-        connections.isEmpty || connections.contains {
-            $0.protocolKind == .ssh || $0.protocolKind == .sftp
-        }
+        connections.isEmpty || connections.contains { $0.protocolKind.isSSHFamily }
     }
 
     /// The volume is always required; the FUSE-T/sshfs pair only when an
@@ -541,7 +539,7 @@ final class AppModel: ObservableObject {
             status: status,
             // The sshfs log says nothing about a native mount; its own log is
             // the mount attempt, not the reason the mount disappeared.
-            log: connection.protocolKind == .webdav ? "" : engine.sshfsLogTail()
+            log: connection.protocolKind.isNative ? "" : engine.sshfsLogTail()
         )
         Self.log.notice(
             "session ended \(connection.name, privacy: .public) status=\(status, privacy: .public): \(reason, privacy: .public)"
@@ -654,7 +652,7 @@ final class AppModel: ObservableObject {
             guard engines[id] === engine else { continue }
             if !sshfsAlive {
                 engines[id] = nil
-                let reason = connection.protocolKind == .webdav
+                let reason = connection.protocolKind.isNative
                     ? localized("连接已断开")
                     : localized("连接已断开（sshfs 已退出）")
                 Self.log.error("health: backend gone for \(connection.name, privacy: .public)")
@@ -701,7 +699,7 @@ final class AppModel: ObservableObject {
         status: Int32,
         log: String
     ) -> String {
-        let base = connection.protocolKind == .webdav
+        let base = connection.protocolKind.isNative
             ? localized("连接已断开（远端挂载已消失）")
             : localized("连接已断开（sshfs 退出码 %lld）", status)
         let line = log

@@ -92,7 +92,11 @@ public enum Diagnostics {
                     to: &lines
                 )
             case .ftp:
-                break
+                appendLog(
+                    "\(connection.displayName) ftp",
+                    url: RemoteDrivePaths.ftpLog(for: connection.displayName),
+                    to: &lines
+                )
             }
         }
         appendLog(

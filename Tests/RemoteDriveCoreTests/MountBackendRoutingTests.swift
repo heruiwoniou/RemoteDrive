@@ -126,7 +126,7 @@ struct MountBackendRoutingTests {
         }
     }
 
-    @Test func ftpIsRejectedUntilItsBackendLands() throws {
+    @Test func ftpRoutesToTheFTPBackend() throws {
         try RemoteDriveTestEnvironment.withTemporaryHome { _ in
             let connection = Connection(
                 name: "route-ftp",
@@ -134,14 +134,20 @@ struct MountBackendRoutingTests {
                 port: 21,
                 username: "me",
                 remotePath: "/data",
-                auth: .agent,
+                auth: .password,
                 protocolKind: .ftp,
                 readOnly: true
             )
-            let engine = MountEngine(connection: connection)
-            #expect(throws: MountEngineError.self) {
-                try engine.mount(trustNewHostKey: false, ensureVolume: false)
-            }
+            let request = MountBackendRequest(
+                connection: connection,
+                mountPoint: "/tmp/route-ftp",
+                secretProvider: nil,
+                secretLookup: { _ in "secret" },
+                mountTimeout: 5,
+                trustNewHostKey: false
+            )
+            let backend = try MountBackendRouter.makeBackend(for: request)
+            #expect(backend is FTPBackend)
         }
     }
 

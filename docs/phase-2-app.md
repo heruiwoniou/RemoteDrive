@@ -53,6 +53,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Main window: connection list, status dots, connect/disconnect/Finder/copy path | Implemented |
 | Add/edit/delete connections (name, host, port, user, path, authentication method, read-only, auto-connect at launch) | Implemented |
 | WebDAV mounts (native NetFS, HTTP/HTTPS, in-memory credentials, `nobrowse`, read-only) | Implemented: the editor offers WebDAV next to SSH/SFTP, the CLI takes `--protocol webdav --webdav-secure true\|false --password-env VAR`, and setup readiness no longer requires FUSE-T/sshfs for native-only profiles (see §5.25) |
+| FTP mounts (native NetFS, read-only only, `nobrowse`, plaintext warning) | Implemented: the editor offers FTP with host/port (default 21)/path/user/credential, forces read-only on and disabled, and warns that FTP is plaintext; the CLI takes `--protocol ftp --password-env VAR` and rejects the SSH-only flags; the credential reaches NetFS only as the in-memory URL userinfo and never a log (see §5.26) |
 | Connect directly using a host alias from `~/.ssh/config` (HostName/User/Port/IdentityFile/ProxyJump/Include) | Implemented (see §5.10) |
 | Remote path defaults to `~/`, supports `~` and `~/…` (expanded to the remote `$HOME` before mounting) | Implemented (see §5.11) |
 | Host key confirmation sheet (fingerprint list, reject on change) | Implemented |
@@ -928,12 +929,52 @@ Tests: `WebDAVBackendTests` (URL has no user/credential, `nobrowse` always and `
 read-only, missing credential fails before the injected mount closure runs, a `-6602` status becomes
 a readable WebDAV error) and `SetupStatusTests` (native-only profiles need no FUSE-T/sshfs, SSH/SFTP
 still needs both, the volume is always required). `MountBackendRoutingTests` covers the
-WebDAV/SSH routing and keeps FTP's unsupported error. `Scripts/vm-phase4-webdav-test.sh` starts a
+WebDAV/SSH routing and the FTP routing added in §5.26. `Scripts/vm-phase4-webdav-test.sh` starts a
 local WsgiDAV server and checks the mount point/`nobrowse`, read/write, read-only rejection, unmount
 and agent exit, the absent credential in `ps`, and a self-signed HTTPS rejection. NetFS opens its
 `webdav_cert_ui` helper for an untrusted certificate even with `kNAUIOptionNoUI`; the mount never
 appears, and the script dismisses the helper it started so the next attempt is not blocked. That
 helper is a product concern if a user actually points a connection at a self-signed server.
+
+### 5.26 FTP mounts are read-only and carry the credential only in memory
+
+**Problem**: FTP has no FUSE-T helper either, but it differs from WebDAV in two ways that matter.
+First, its transport is plaintext: the username and credential cross the network without
+encryption, so the product must never present it as equivalent to SSH or HTTPS. Second, the spike
+showed NetFS mounts `ftp://` only when the credential is embedded in the URL given to
+`NetFSMountURLAsync`; the same call with separate user/credential arguments returns status 1 on this
+host. Building that URL in memory is therefore unavoidable, which puts a secret into a value that
+might otherwise be printed by a log or a failure message.
+
+**Solution**: `FTPBackend` is routed from `MountBackendRouter` for `.ftp` and reuses `NetFSClient`'s
+deadline/cancel/`MountTable` poll instead of a synchronous wait. `MountRequest` gained an explicit
+`CredentialPlacement` (`.separateArguments` for WebDAV, `.urlUserinfo` for FTP) plus the computed
+`urlWithCredential`: the stored `url` is always clean, and only the value handed straight to NetFS
+contains userinfo (percent-encoded by `URLComponents`). With `.urlUserinfo`, `NetFSClient` passes
+`nil` for the separate user and credential arguments; NetFS strips the userinfo before spawning
+`ftpfs_agent`, whose argv is clean. `MountRequest.mountFlags` also forces `MNT_RDONLY` for FTP, and
+`FTPBackend` passes `readOnly: true` regardless of the saved connection object, on top of
+`Connection.validate()` rejecting a writable FTP connection. Every attempt logs one start line and
+outcome lines to `<name>-ftp.log` through `NetFSClient`, using only the clean URL; `Diagnostics`
+includes that log. The mount uses `nobrowse`, `unmount()` goes through
+`CleanupService.forceUnmountAndWait`, `prepareForQuit` is a no-op, and a failure is reported as
+`MountEngineError.ftpMount` ("FTP 挂载失败：…").
+
+**UI and CLI**: the editor's picker offers FTP with host, port (default 21), path, username and
+credential; the read-only toggle is forced on and disabled. It shows the warning
+「FTP 使用明文传输，请仅用于可信网络」 ("FTP sends data in the clear; use it only on trusted
+networks"). `remotedrivectl mount --protocol ftp` takes the same `--password-env VAR`, defaults
+the port to 21, forces read-only, and rejects the SSH-only flags (`--ssh-config`, `--key`,
+`--trust-host-key`, `--askpass-from-env`). The app treats FTP like WebDAV for native liveness,
+destination display, and disconnect wording.
+
+Tests: `FTPBackendTests` inject the mount closure and the logger, so no test calls NetFS or touches
+the Keychain; they assert FTP always sets `MNT_RDONLY`/`MNT_DONTBROWSE`, the clean URL never contains
+the credential while `urlWithCredential` does, the logged start line contains neither the credential
+nor the userinfo, a failing status becomes an FTP-named error, and a missing credential fails before
+the mount closure runs. `Scripts/vm-phase4-ftp-test.sh` runs a loopback pyftpdlib server whose
+credential comes from the environment, mounts it, checks listing/reading, read-only rejection, the
+absent credential in `ps` and in the FTP log, and that unmount leaves no `ftpfs_agent`.
 
 ## 6. Known Gaps
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual

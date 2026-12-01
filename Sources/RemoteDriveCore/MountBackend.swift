@@ -59,7 +59,7 @@ enum MountBackendRouter {
         case .webdav:
             return WebDAVBackend(request: request)
         case .ftp:
-            throw MountEngineError.unsupportedProtocol(request.connection.protocolKind)
+            return FTPBackend(request: request)
         }
     }
 }

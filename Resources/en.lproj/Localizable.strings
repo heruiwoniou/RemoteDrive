@@ -158,6 +158,8 @@
 "名称" = "Name";
 "例如 server-a" = "e.g. server-a";
 "协议" = "Protocol";
+"FTP" = "FTP";
+"FTP 使用明文传输，请仅用于可信网络" = "FTP sends data in the clear; use it only on trusted networks";
 "SFTP" = "SFTP";
 "连接方式" = "Connection Method";
 "手动填写" = "Enter manually";

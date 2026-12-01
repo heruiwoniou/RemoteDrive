@@ -9,10 +9,12 @@ import Foundation
 /// so unit tests never call NetFS.
 final class WebDAVBackend: MountBackend, BackendRunStateProviding {
     typealias MountClosure = (MountRequest) throws -> Void
+    typealias LogClosure = (MountRequest) -> Void
 
     private let connection: Connection
     private let mountPoint: String
     private let secretLookup: ((Connection) -> String?)?
+    private let log: LogClosure
     private let mountClosure: MountClosure
 
     private let stateLock = NSLock()
@@ -22,11 +24,13 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
         connection: Connection,
         mountPoint: String,
         secretLookup: ((Connection) -> String?)?,
+        log: @escaping LogClosure = NetFSClient.logStart,
         mount: @escaping MountClosure = { try NetFSClient.mount($0) }
     ) {
         self.connection = connection
         self.mountPoint = mountPoint
         self.secretLookup = secretLookup
+        self.log = log
         self.mountClosure = mount
     }
 
@@ -79,6 +83,7 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
             logURL: logURL
         )
 
+        log(request)
         progress(.mounting)
         do {
             try mountClosure(request)
