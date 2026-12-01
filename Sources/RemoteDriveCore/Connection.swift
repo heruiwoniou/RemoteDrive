@@ -31,6 +31,10 @@ public struct ConnectionAuth: Codable, Equatable, Sendable {
     }
 }
 
+public enum ConnectionProtocol: String, Codable, CaseIterable, Sendable {
+    case ssh, sftp, webdav, ftp
+}
+
 public struct Connection: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var name: String
@@ -43,6 +47,9 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
     public var username: String
     public var remotePath: String
     public var auth: ConnectionAuth
+    public var protocolKind: ConnectionProtocol
+    /// Whether WebDAV mounts use `https` instead of `http`.
+    public var webdavSecure: Bool
     public var readOnly: Bool
     public var autoConnect: Bool
     public var reconnect: Bool
@@ -59,6 +66,8 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         username: String,
         remotePath: String,
         auth: ConnectionAuth,
+        protocolKind: ConnectionProtocol = .ssh,
+        webdavSecure: Bool = true,
         readOnly: Bool = false,
         autoConnect: Bool = false,
         reconnect: Bool = true,
@@ -74,12 +83,55 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         self.username = username
         self.remotePath = remotePath
         self.auth = auth
+        self.protocolKind = protocolKind
+        self.webdavSecure = webdavSecure
         self.readOnly = readOnly
         self.autoConnect = autoConnect
         self.reconnect = reconnect
         self.serverAliveInterval = serverAliveInterval
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case host
+        case sshConfigAlias
+        case port
+        case username
+        case remotePath
+        case auth
+        case protocolKind
+        case webdavSecure
+        case readOnly
+        case autoConnect
+        case reconnect
+        case serverAliveInterval
+        case createdAt
+        case updatedAt
+    }
+
+    /// Decodes old `connections.json` files that predate `protocolKind` and
+    /// `webdavSecure`; both fall back to their defaults.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        host = try container.decode(String.self, forKey: .host)
+        sshConfigAlias = try container.decodeIfPresent(String.self, forKey: .sshConfigAlias)
+        port = try container.decode(Int.self, forKey: .port)
+        username = try container.decode(String.self, forKey: .username)
+        remotePath = try container.decode(String.self, forKey: .remotePath)
+        auth = try container.decode(ConnectionAuth.self, forKey: .auth)
+        protocolKind = try container.decodeIfPresent(ConnectionProtocol.self, forKey: .protocolKind) ?? .ssh
+        webdavSecure = try container.decodeIfPresent(Bool.self, forKey: .webdavSecure) ?? true
+        readOnly = try container.decode(Bool.self, forKey: .readOnly)
+        autoConnect = try container.decode(Bool.self, forKey: .autoConnect)
+        reconnect = try container.decode(Bool.self, forKey: .reconnect)
+        serverAliveInterval = try container.decode(Int.self, forKey: .serverAliveInterval)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
 
     public var displayName: String {
@@ -99,6 +151,24 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         configAlias ?? "\(username)@\(host)"
     }
 
+    /// How the connection is shown to the user: an `ssh` destination or a
+    /// protocol URL.
+    public var displayDestination: String {
+        switch protocolKind {
+        case .ssh, .sftp:
+            return destination
+        case .webdav:
+            return "\(webdavSecure ? "https" : "http")://\(host):\(port)\(normalizedPath)"
+        case .ftp:
+            return "ftp://\(host):\(port)\(normalizedPath)"
+        }
+    }
+
+    private var normalizedPath: String {
+        if remotePath.isEmpty { return "/" }
+        return remotePath.hasPrefix("/") ? remotePath : "/" + remotePath
+    }
+
     public var mountPoint: URL {
         RemoteDrivePaths.mountPoint(for: displayName)
     }
@@ -107,8 +177,10 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
         if ConnectionName.sanitize(name).isEmpty {
             throw ConnectionValidationError.invalidName
         }
+        let sshFamily = protocolKind == .ssh || protocolKind == .sftp
         if let alias = configAlias {
-            guard SSHConfig.isValidAlias(alias) else {
+            // Only the SSH-family protocols get to use a `~/.ssh/config` alias.
+            guard sshFamily, SSHConfig.isValidAlias(alias) else {
                 throw ConnectionValidationError.invalidSSHConfigAlias(alias)
             }
         } else {
@@ -128,10 +200,31 @@ public struct Connection: Codable, Identifiable, Equatable, Sendable {
                 throw ConnectionValidationError.invalidUsername
             }
         }
-        guard !remotePath.isEmpty, !remotePath.contains("\0") else {
-            throw ConnectionValidationError.invalidRemotePath
+        switch protocolKind {
+        case .ssh, .sftp:
+            guard !remotePath.isEmpty, !remotePath.contains("\0") else {
+                throw ConnectionValidationError.invalidRemotePath
+            }
+        case .webdav:
+            guard remotePath.hasPrefix("/"),
+                  !remotePath.contains(where: { $0.isWhitespace }),
+                  !remotePath.contains("\0")
+            else {
+                throw ConnectionValidationError.invalidWebDAVPath
+            }
+        case .ftp:
+            guard readOnly else {
+                throw ConnectionValidationError.ftpRequiresReadOnly
+            }
+            let pathIsValid = remotePath.isEmpty
+                || (remotePath.hasPrefix("/")
+                    && !remotePath.contains(where: { $0.isWhitespace })
+                    && !remotePath.contains("\0"))
+            guard pathIsValid else {
+                throw ConnectionValidationError.invalidRemotePath
+            }
         }
-        if auth.kind == .key {
+        if sshFamily, auth.kind == .key {
             guard let keyPath = auth.keyPath, !keyPath.isEmpty else {
                 throw ConnectionValidationError.missingKeyPath
             }
@@ -151,6 +244,8 @@ public enum ConnectionValidationError: Error, Equatable, CustomStringConvertible
     case invalidRemotePath
     case missingKeyPath
     case invalidServerAliveInterval
+    case ftpRequiresReadOnly
+    case invalidWebDAVPath
 
     public var description: String {
         switch self {
@@ -163,6 +258,8 @@ public enum ConnectionValidationError: Error, Equatable, CustomStringConvertible
         case .invalidRemotePath: return "远端路径无效"
         case .missingKeyPath: return "key 认证缺少私钥路径"
         case .invalidServerAliveInterval: return "ServerAliveInterval 不能为负数"
+        case .ftpRequiresReadOnly: return "FTP 目前只支持只读挂载"
+        case .invalidWebDAVPath: return "WebDAV 路径必须以 / 开头"
         }
     }
 }

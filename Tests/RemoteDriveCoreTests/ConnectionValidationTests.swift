@@ -9,8 +9,11 @@ struct ConnectionValidationTests {
         host: String = "example.com",
         port: Int = 22,
         username: String = "me",
+        protocolKind: ConnectionProtocol = .ssh,
+        webdavSecure: Bool = true,
         remotePath: String = "/home/me",
-        auth: ConnectionAuth = .agent
+        auth: ConnectionAuth = .agent,
+        readOnly: Bool = false
     ) -> Connection {
         Connection(
             name: name,
@@ -18,7 +21,10 @@ struct ConnectionValidationTests {
             port: port,
             username: username,
             remotePath: remotePath,
-            auth: auth
+            auth: auth,
+            protocolKind: protocolKind,
+            webdavSecure: webdavSecure,
+            readOnly: readOnly
         )
     }
 
@@ -76,5 +82,26 @@ struct ConnectionValidationTests {
         #expect(throws: ConnectionValidationError.invalidRemotePath) {
             try connection(remotePath: "").validate()
         }
+    }
+
+    @Test func ftpMustBeReadOnly() throws {
+        #expect(throws: ConnectionValidationError.ftpRequiresReadOnly) {
+            try connection(protocolKind: .ftp, readOnly: false).validate()
+        }
+        try connection(protocolKind: .ftp, readOnly: true).validate()
+    }
+
+    @Test func webDAVPathMustStartWithASlash() throws {
+        #expect(throws: ConnectionValidationError.invalidWebDAVPath) {
+            try connection(protocolKind: .webdav, remotePath: "dav").validate()
+        }
+        try connection(protocolKind: .webdav, remotePath: "/dav").validate()
+    }
+
+    @Test func displayDestinationUsesTheProtocolScheme() {
+        #expect(connection(port: 443, protocolKind: .webdav, webdavSecure: true, remotePath: "/dav")
+            .displayDestination == "https://example.com:443/dav")
+        #expect(connection(port: 21, protocolKind: .ftp, remotePath: "/").displayDestination
+            == "ftp://example.com:21/")
     }
 }
