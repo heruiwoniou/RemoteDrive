@@ -16,7 +16,8 @@ public enum Diagnostics {
 
     public static func makeReport(
         connections: [Connection],
-        now: Date = Date()
+        now: Date = Date(),
+        logsDirectory: URL = RemoteDrivePaths.logsDirectory
     ) -> String {
         var lines: [String] = []
         lines.append("RemoteDrive diagnostics")
@@ -52,34 +53,63 @@ public enum Diagnostics {
                     + " \(connection.remotePath)"
                     + " [\(flags.joined(separator: ", "))]"
                     + " auth=\(connection.auth.kind.rawValue)"
+                    + " protocol=\(connection.protocolKind.rawValue)"
             )
         }
         lines.append("")
 
         lines.append("== Logs ==")
-        let logs = RemoteDrivePaths.logsDirectory
+        let logs = logsDirectory
         for connection in connections {
-            appendLog(
-                "\(connection.displayName) sshfs",
-                url: RemoteDrivePaths.sshfsLog(for: connection.displayName),
-                to: &lines
-            )
-            // The attempt that failed is archived by the attempt that
-            // follows it, so a report made after a retry still carries the
-            // failure that caused the retry.
-            appendLog(
-                "\(connection.displayName) sshfs previous attempt",
-                url: URL(
-                    fileURLWithPath:
-                        RemoteDrivePaths.sshfsLog(for: connection.displayName).path + ".1"
-                ),
-                to: &lines
-            )
-            appendLog(
-                "\(connection.displayName) master",
-                url: RemoteDrivePaths.masterLog(for: connection.displayName),
-                to: &lines
-            )
+            let name = connection.displayName
+            // The SSH family logs through sshfs and the ControlMaster. Native
+            // backends add their own log files.
+            switch connection.protocolKind {
+            case .ssh, .sftp:
+                let sshfsLog = logs.appendingPathComponent(
+                    "\(name)-sshfs.log",
+                    isDirectory: false
+                )
+                appendLog(
+                    "\(name) sshfs",
+                    url: sshfsLog,
+                    to: &lines
+                )
+                // The attempt that failed is archived by the attempt that
+                // follows it, so a report made after a retry still carries the
+                // failure that caused the retry.
+                appendLog(
+                    "\(name) sshfs previous attempt",
+                    url: URL(fileURLWithPath: sshfsLog.path + ".1"),
+                    to: &lines
+                )
+                appendLog(
+                    "\(name) master",
+                    url: logs.appendingPathComponent(
+                        "\(name)-master.log",
+                        isDirectory: false
+                    ),
+                    to: &lines
+                )
+            case .webdav:
+                appendLog(
+                    "\(name) webdav",
+                    url: RemoteDrivePaths.webdavLog(
+                        for: connection.displayName,
+                        directory: logs
+                    ),
+                    to: &lines
+                )
+            case .ftp:
+                appendLog(
+                    "\(name) ftp",
+                    url: RemoteDrivePaths.ftpLog(
+                        for: connection.displayName,
+                        directory: logs
+                    ),
+                    to: &lines
+                )
+            }
         }
         appendLog(
             "unmount",
@@ -142,7 +172,11 @@ public enum Diagnostics {
             + ")(\\s*[:=]\\s*)(\\S+)"
         let patterns: [(pattern: String, template: String)] = [
             (credentialPattern, "$1$2<redacted>"),
-            (#"ssh://([^/@\s]+):([^@\s]+)@"#, "ssh://$1:<redacted>@")
+            // `/` is excluded from both userinfo groups: a URL without
+            // userinfo can still be `host:port/path@something`, and matching
+            // the port as a credential would mangle it.
+            (#"ssh://([^/@\s]+):([^@/\s]+)@"#, "ssh://$1:<redacted>@"),
+            (#"(https?|ftp)://([^/@\s]+):([^@/\s]+)@"#, "$1://$2:<redacted>@")
         ]
         for entry in patterns {
             guard let regex = try? NSRegularExpression(pattern: entry.pattern)

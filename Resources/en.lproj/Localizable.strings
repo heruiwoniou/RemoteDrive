@@ -15,6 +15,9 @@
 "等待确认主机密钥" = "Waiting for host key confirmation";
 "正在清理残留挂载…" = "Cleaning up a leftover mount…";
 "连接已断开（sshfs 已退出）" = "Disconnected (sshfs exited)";
+"连接已断开（%@ 挂载已消失）" = "Disconnected (%@ mount disappeared)";
+"SSH" = "SSH";
+"WebDAV" = "WebDAV";
 "SSH 主连接已断开" = "SSH master connection closed";
 "连接已断开（sshfs 退出码 %lld）" = "Disconnected (sshfs exit code %lld)";
 "主机密钥未确认" = "Host key not confirmed";
@@ -100,6 +103,8 @@
 "APFS sparsebundle，挂载后出现在 Finder 的「位置」中" = "APFS sparsebundle; appears in Finder's Locations after mounting";
 "安装 FUSE-T 后回到这里点「重新检测」。安装过程需要管理员密码，RemoteDrive 不会代你执行。" = "After installing FUSE-T, come back and click Check Again. Installation requires an administrator password; RemoteDrive will not do it for you.";
 "安装过程需要管理员密码，RemoteDrive 不会代你执行。" = "Installation asks for an administrator password; RemoteDrive does not run it for you.";
+"继续（无需 SSH）" = "Continue (No SSH Needed)";
+"环境准备…" = "Setup…";
 "打开 FUSE-T 下载页" = "Open FUSE-T Download Page";
 "重新检测" = "Check Again";
 "打开 RemoteDrive" = "Open RemoteDrive";
@@ -157,6 +162,10 @@
 "编辑连接" = "Edit Connection";
 "名称" = "Name";
 "例如 server-a" = "e.g. server-a";
+"协议" = "Protocol";
+"FTP" = "FTP";
+"FTP 使用明文传输，请仅用于可信网络" = "FTP sends data in the clear; use it only on trusted networks";
+"SFTP" = "SFTP";
 "连接方式" = "Connection Method";
 "手动填写" = "Enter manually";
 "使用 ~/.ssh/config" = "Use ~/.ssh/config";

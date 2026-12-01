@@ -181,6 +181,13 @@ struct MenuContent: View {
         Button("显示 RemoteDrive 窗口") {
             AppDelegate.shared.showMainWindow()
         }
+        // The setup page can be left aside on a first launch (see
+        // `SetupStatus.canContinueWithoutSSHDependencies`); this keeps it
+        // reachable afterwards.
+        Button("环境准备…") {
+            model.setupDeferred = false
+            AppDelegate.shared.showMainWindow()
+        }
         Divider()
 
         if model.connections.isEmpty {
@@ -256,7 +263,11 @@ struct MainView: View {
             if !model.setup.checked {
                 ProgressView("正在检查环境…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !model.setup.isReady {
+            } else if !model.setup.isReady(for: model.connections),
+                      !(model.setupDeferred
+                        && model.setup.canContinueWithoutSSHDependencies(
+                            for: model.connections
+                        )) {
                 SetupView(model: model)
             } else {
                 connectionList
@@ -406,9 +417,13 @@ struct ConnectionRow: View {
                             .background(Color.secondary.opacity(0.15), in: Capsule())
                     }
                 }
-                Text("\(connection.destination):\(connection.remotePath)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(
+                    connection.protocolKind.isNative
+                        ? connection.displayDestination
+                        : "\(connection.destination):\(connection.remotePath)"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 if case .failed(let message) = model.status(for: connection) {
                     Text(message)
                         .font(.caption)

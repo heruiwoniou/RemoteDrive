@@ -7,28 +7,42 @@ import SwiftUI
 struct SetupView: View {
     @ObservedObject var model: AppModel
 
+    private var isReady: Bool {
+        model.setup.isReady(for: model.connections)
+    }
+
+    private var needsSSH: Bool {
+        model.setup.requiresSSHDependencies(for: model.connections)
+    }
+
+    private var bothSSHDependenciesInstalled: Bool {
+        model.setup.fuseTInstalled && model.setup.sshfsInstalled
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("RemoteDrive 需要准备环境")
                 .font(.title2).bold()
 
-            DependencyRow(
-                title: "FUSE-T",
-                detail: "无内核扩展的 FUSE 实现，安装到 /Library/Application Support/fuse-t",
-                isPresent: model.setup.fuseTInstalled,
-                installedVersion: model.setup.fuseTVersion,
-                minimumVersion: DependencyInstallation.minimumFuseTVersion,
-                needsUpgrade: model.setup.fuseTNeedsUpgrade,
-                install: model.fuseTInstall
-            )
-            DependencyRow(
-                title: "sshfs",
-                detail: "sshfs 由单独的上游安装器提供，应位于 /usr/local/bin/sshfs",
-                isPresent: model.setup.sshfsInstalled,
-                installedVersion: model.setup.sshfsVersion,
-                install: model.sshfsInstall,
-                isEnabled: model.setup.fuseTInstalled
-            )
+            if needsSSH {
+                DependencyRow(
+                    title: "FUSE-T",
+                    detail: "无内核扩展的 FUSE 实现，安装到 /Library/Application Support/fuse-t",
+                    isPresent: model.setup.fuseTInstalled,
+                    installedVersion: model.setup.fuseTVersion,
+                    minimumVersion: DependencyInstallation.minimumFuseTVersion,
+                    needsUpgrade: model.setup.fuseTNeedsUpgrade,
+                    install: model.fuseTInstall
+                )
+                DependencyRow(
+                    title: "sshfs",
+                    detail: "sshfs 由单独的上游安装器提供，应位于 /usr/local/bin/sshfs",
+                    isPresent: model.setup.sshfsInstalled,
+                    installedVersion: model.setup.sshfsVersion,
+                    install: model.sshfsInstall,
+                    isEnabled: model.setup.fuseTInstalled
+                )
+            }
             item(
                 ok: model.setup.volumeReady,
                 title: "RemoteDrive 磁盘映像",
@@ -42,7 +56,7 @@ struct SetupView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !model.setup.isReady {
+            if !isReady, needsSSH, !bothSSHDependenciesInstalled {
                 Text("安装过程需要管理员密码，RemoteDrive 不会代你执行。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -53,8 +67,17 @@ struct SetupView: View {
                 Button("重新检测") {
                     Task { await model.checkSetup() }
                 }
-                if model.setup.isReady {
+                if isReady {
                     Button("打开 RemoteDrive") { model.revealVolume() }
+                } else if model.setup.canContinueWithoutSSHDependencies(
+                    for: model.connections
+                ) {
+                    // WebDAV/FTP do not need FUSE-T or sshfs. A user who only
+                    // wants those protocols must be able to add a connection
+                    // instead of being trapped on the setup page.
+                    Button("继续（无需 SSH）") {
+                        model.setupDeferred = true
+                    }
                 }
             }
             Spacer()
@@ -355,6 +378,7 @@ struct ConnectionEditor: View {
     let isNew: Bool
 
     @State private var name = ""
+    @State private var protocolKind: ConnectionProtocol = .ssh
     @State private var useSSHConfig = false
     @State private var sshAlias = ""
     @State private var sshConfigHosts: [String] = []
@@ -366,6 +390,7 @@ struct ConnectionEditor: View {
     @State private var remotePath = "~/"
     @State private var authKind: ConnectionAuthKind = .agent
     @State private var keyPath = ""
+    @State private var webdavSecure = true
     @State private var readOnly = false
     @State private var autoConnect = false
     @State private var password = ""
@@ -381,79 +406,111 @@ struct ConnectionEditor: View {
             Form {
                 TextField("名称", text: $name, prompt: Text("例如 server-a"))
 
-                Picker("连接方式", selection: $useSSHConfig) {
-                    Text("手动填写").tag(false)
-                    Text("使用 ~/.ssh/config").tag(true)
+                Picker("协议", selection: $protocolKind) {
+                    Text("SSH").tag(ConnectionProtocol.ssh)
+                    Text("SFTP").tag(ConnectionProtocol.sftp)
+                    Text("WebDAV").tag(ConnectionProtocol.webdav)
+                    Text("FTP").tag(ConnectionProtocol.ftp)
                 }
 
-                if useSSHConfig {
-                    HStack {
-                        TextField(
-                            "SSH 主机",
-                            text: $sshAlias,
-                            prompt: Text("~/.ssh/config 里的 Host 名，例如 dev")
-                        )
-                        Menu("选择…") {
-                            if sshConfigHosts.isEmpty {
-                                Text("~/.ssh/config 里没有具体主机")
-                            } else {
-                                ForEach(sshConfigHosts, id: \.self) { alias in
-                                    Button(alias) { sshAlias = alias }
-                                }
-                            }
-                        }
-                        .fixedSize()
-                        .disabled(sshConfigHosts.isEmpty)
-                    }
-
-                    if let resolvedConfig {
-                        Text("→ \(resolvedConfig.description)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if let configErrorMessage {
-                        Text(configErrorMessage)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-
-                    Text("主机、端口、用户名、密钥和跳板机都取自 ~/.ssh/config。主机密钥由 ssh 用 ~/.ssh/known_hosts 校验：首次连接请先在终端运行 ssh \(sshAlias.isEmpty ? localized("<主机名>") : sshAlias) 确认。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
+                if protocolKind.isNative {
                     TextField("主机", text: $host, prompt: Text("example.com"))
                     TextField("端口", text: $port)
+                    if protocolKind == .webdav {
+                        Toggle("使用 HTTPS", isOn: $webdavSecure)
+                    }
+                    TextField(
+                        "路径",
+                        text: $remotePath,
+                        prompt: Text(protocolKind == .webdav ? "/dav" : "/pub")
+                    )
                     TextField("用户名", text: $username)
-                }
-
-                TextField("远端路径", text: $remotePath, prompt: Text("~/ 或 /home/me"))
-
-                if !useSSHConfig {
-                    Picker("认证方式", selection: $authKind) {
-                        Text("SSH agent").tag(ConnectionAuthKind.agent)
-                        Text("私钥文件").tag(ConnectionAuthKind.key)
-                        Text("密码").tag(ConnectionAuthKind.password)
+                    SecureField("密码", text: $password)
+                    // NetFS has no connect-time prompt for native protocols, so
+                    // there is no way to use an unsaved credential. Hide the
+                    // choice and always store it in the Keychain.
+                    if protocolKind == .ftp {
+                        Text("FTP 使用明文传输，请仅用于可信网络")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Picker("连接方式", selection: $useSSHConfig) {
+                        Text("手动填写").tag(false)
+                        Text("使用 ~/.ssh/config").tag(true)
                     }
 
-                    if authKind == .key {
+                    if useSSHConfig {
                         HStack {
-                            TextField("私钥路径", text: $keyPath, prompt: Text("~/.ssh/id_ed25519"))
-                            Button("选择…") { chooseKey() }
+                            TextField(
+                                "SSH 主机",
+                                text: $sshAlias,
+                                prompt: Text("~/.ssh/config 里的 Host 名，例如 dev")
+                            )
+                            Menu("选择…") {
+                                if sshConfigHosts.isEmpty {
+                                    Text("~/.ssh/config 里没有具体主机")
+                                } else {
+                                    ForEach(sshConfigHosts, id: \.self) { alias in
+                                        Button(alias) { sshAlias = alias }
+                                    }
+                                }
+                            }
+                            .fixedSize()
+                            .disabled(sshConfigHosts.isEmpty)
                         }
+
+                        if let resolvedConfig {
+                            Text("→ \(resolvedConfig.description)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if let configErrorMessage {
+                            Text(configErrorMessage)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+
+                        Text("主机、端口、用户名、密钥和跳板机都取自 ~/.ssh/config。主机密钥由 ssh 用 ~/.ssh/known_hosts 校验：首次连接请先在终端运行 ssh \(sshAlias.isEmpty ? localized("<主机名>") : sshAlias) 确认。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        TextField("主机", text: $host, prompt: Text("example.com"))
+                        TextField("端口", text: $port)
+                        TextField("用户名", text: $username)
                     }
 
-                    if authKind == .password || authKind == .key {
-                        SecureField(
-                            LocalizedStringKey(
-                                authKind == .password ? "密码" : "私钥口令（可选）"
-                            ),
-                            text: $password
-                        )
-                        Toggle("保存到钥匙串", isOn: $savePassword)
+                    TextField("远端路径", text: $remotePath, prompt: Text("~/ 或 /home/me"))
+
+                    if !useSSHConfig {
+                        Picker("认证方式", selection: $authKind) {
+                            Text("SSH agent").tag(ConnectionAuthKind.agent)
+                            Text("私钥文件").tag(ConnectionAuthKind.key)
+                            Text("密码").tag(ConnectionAuthKind.password)
+                        }
+
+                        if authKind == .key {
+                            HStack {
+                                TextField("私钥路径", text: $keyPath, prompt: Text("~/.ssh/id_ed25519"))
+                                Button("选择…") { chooseKey() }
+                            }
+                        }
+
+                        if authKind == .password || authKind == .key {
+                            SecureField(
+                                LocalizedStringKey(
+                                    authKind == .password ? "密码" : "私钥口令（可选）"
+                                ),
+                                text: $password
+                            )
+                            Toggle("保存到钥匙串", isOn: $savePassword)
+                        }
                     }
                 }
 
                 Toggle("只读挂载", isOn: $readOnly)
+                    .disabled(protocolKind == .ftp)
                 Toggle("启动时自动连接", isOn: $autoConnect)
             }
             .formStyle(.grouped)
@@ -483,6 +540,33 @@ struct ConnectionEditor: View {
                 sshConfigHosts = SSHConfig.aliases()
             }
         }
+        .onChange(of: protocolKind) { kind in
+            // Keep the defaults plausible when the protocol changes: native
+            // protocols use absolute paths and fixed ports (443 WebDAV,
+            // 21 FTP), and FTP is always read-only.
+            if kind.isNative {
+                useSSHConfig = false
+                // Native protocols have no connect-time prompt, so their
+                // credential is always saved.
+                savePassword = true
+                switch kind {
+                case .webdav:
+                    if port == "22" || port == "21" { port = "443" }
+                case .ftp:
+                    readOnly = true
+                    if port == "22" || port == "443" { port = "21" }
+                default:
+                    break
+                }
+                if remotePath == "~/" || remotePath.isEmpty { remotePath = "/" }
+            } else {
+                if port == "443" || port == "21" { port = "22" }
+                if remotePath == "/" { remotePath = "~/" }
+                // FTP forces read-only; leaving it must not leak the toggle
+                // into an SSH connection that should default to writable.
+                readOnly = false
+            }
+        }
         .task(id: sshAlias) {
             await resolveAliasIfNeeded()
         }
@@ -490,6 +574,7 @@ struct ConnectionEditor: View {
 
     private func load() {
         name = connection.name
+        protocolKind = connection.protocolKind
         useSSHConfig = connection.configAlias != nil
         sshAlias = connection.sshConfigAlias ?? ""
         host = connection.host
@@ -498,7 +583,8 @@ struct ConnectionEditor: View {
         remotePath = connection.remotePath
         authKind = connection.auth.kind == .sshConfig ? .agent : connection.auth.kind
         keyPath = connection.auth.keyPath ?? ""
-        readOnly = connection.readOnly
+        webdavSecure = connection.webdavSecure
+        readOnly = connection.protocolKind == .ftp ? true : connection.readOnly
         autoConnect = connection.autoConnect
         if useSSHConfig {
             sshConfigHosts = SSHConfig.aliases()
@@ -552,12 +638,30 @@ struct ConnectionEditor: View {
 
         var updated = connection
         updated.name = trimmedName
+        updated.protocolKind = protocolKind
         updated.remotePath = remotePath
-        updated.readOnly = readOnly
+        updated.readOnly = protocolKind == .ftp ? true : readOnly
         updated.autoConnect = autoConnect
         updated.updatedAt = Date()
 
-        if useSSHConfig {
+        if protocolKind.isNative {
+            guard let portValue = Int(port) else {
+                errorMessage = localized("端口必须是数字")
+                return
+            }
+            var path = remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if path.isEmpty { path = "/" }
+
+            updated.sshConfigAlias = nil
+            updated.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.port = portValue
+            updated.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.remotePath = path
+            if protocolKind == .webdav {
+                updated.webdavSecure = webdavSecure
+            }
+            updated.auth = .password
+        } else if useSSHConfig {
             let alias = sshAlias.trimmingCharacters(in: .whitespacesAndNewlines)
             guard SSHConfig.isValidAlias(alias) else {
                 errorMessage = SSHConfigError.invalidAlias(sshAlias).description
@@ -606,13 +710,21 @@ struct ConnectionEditor: View {
             return
         }
 
+        // Native protocols cannot prompt at connect time, so their credential
+        // is always saved (the editor hides the toggle for them).
+        let shouldSavePassword = protocolKind.isNative ? true : savePassword
+
         if isNew {
-            model.addConnection(updated)
+            model.addConnection(
+                updated,
+                password: password.isEmpty ? nil : password,
+                savePassword: shouldSavePassword
+            )
         } else {
             model.updateConnection(
                 updated,
                 password: password.isEmpty ? nil : password,
-                savePassword: savePassword
+                savePassword: shouldSavePassword
             )
         }
         dismiss()

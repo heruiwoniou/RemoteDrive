@@ -7,10 +7,16 @@ public struct RunState: Codable, Sendable {
     public var username: String
     public var remotePath: String
     public var mountPoint: String
-    public var socketPath: String
+    /// ControlMaster socket for the SSH family; nil for native mounts.
+    public var socketPath: String?
+    /// The backend process pid: sshfs for SSH/SFTP. Native protocols have no
+    /// process we own (NetFS owns the filesystem agent), so it stays nil.
     public var sshfsPID: Int32?
     public var supervisorPID: Int32?
     public var startedAt: Date
+    /// The protocol that produced this state. Older files predate the field and
+    /// decode as `.ssh`.
+    public var protocolKind: ConnectionProtocol
 
     public init(
         name: String,
@@ -19,9 +25,10 @@ public struct RunState: Codable, Sendable {
         username: String,
         remotePath: String,
         mountPoint: String,
-        socketPath: String,
+        socketPath: String?,
         sshfsPID: Int32?,
         supervisorPID: Int32?,
+        protocolKind: ConnectionProtocol = .ssh,
         startedAt: Date = Date()
     ) {
         self.name = name
@@ -34,6 +41,39 @@ public struct RunState: Codable, Sendable {
         self.sshfsPID = sshfsPID
         self.supervisorPID = supervisorPID
         self.startedAt = startedAt
+        self.protocolKind = protocolKind
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name
+        case host
+        case port
+        case username
+        case remotePath
+        case mountPoint
+        case socketPath
+        case sshfsPID
+        case supervisorPID
+        case startedAt
+        case protocolKind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        host = try container.decode(String.self, forKey: .host)
+        port = try container.decode(Int.self, forKey: .port)
+        username = try container.decode(String.self, forKey: .username)
+        remotePath = try container.decode(String.self, forKey: .remotePath)
+        mountPoint = try container.decode(String.self, forKey: .mountPoint)
+        socketPath = try container.decodeIfPresent(String.self, forKey: .socketPath)
+        sshfsPID = try container.decodeIfPresent(Int32.self, forKey: .sshfsPID)
+        supervisorPID = try container.decodeIfPresent(Int32.self, forKey: .supervisorPID)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        protocolKind = try container.decodeIfPresent(
+            ConnectionProtocol.self,
+            forKey: .protocolKind
+        ) ?? .ssh
     }
 
     public var destination: String {

@@ -63,8 +63,29 @@ struct SetupStatus {
     var volumeIssue: String?
     var checked = false
 
-    var isReady: Bool {
-        fuseTInstalled && sshfsInstalled && volumeReady && volumeIssue == nil
+    /// FUSE-T and sshfs are only needed by the SSH family. WebDAV/FTP mounts
+    /// run on the system's NetFS stack. The empty list means first launch,
+    /// which keeps the guided install wizard as before.
+    func requiresSSHDependencies(for connections: [Connection]) -> Bool {
+        connections.isEmpty || connections.contains { $0.protocolKind.isSSHFamily }
+    }
+
+    /// The volume is always required; the FUSE-T/sshfs pair only when an
+    /// SSH/SFTP connection exists (or before the first connection is created).
+    func isReady(for connections: [Connection]) -> Bool {
+        guard volumeReady, volumeIssue == nil else { return false }
+        guard requiresSSHDependencies(for: connections) else { return true }
+        return fuseTInstalled && sshfsInstalled
+    }
+
+    /// Whether the setup page may be left aside: the volume is ready and the
+    /// only thing missing is the SSH family's FUSE-T/sshfs pair. WebDAV/FTP
+    /// users (and a first launch that wants them) must not be trapped on the
+    /// setup page by dependencies they do not need.
+    func canContinueWithoutSSHDependencies(for connections: [Connection]) -> Bool {
+        guard volumeReady, volumeIssue == nil else { return false }
+        guard requiresSSHDependencies(for: connections) else { return false }
+        return !(fuseTInstalled && sshfsInstalled)
     }
 }
 
@@ -80,6 +101,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var connections: [Connection] = []
     @Published private(set) var statuses: [UUID: ConnectionStatus] = [:]
     @Published var setup = SetupStatus()
+    /// Session-only: the user chose to continue past the setup page while the
+    /// SSH dependencies are missing. Never persisted, so the setup page is back
+    /// on the next launch unless the dependencies are installed.
+    @Published var setupDeferred = false
     @Published var pendingHostKey: HostKeyPrompt?
     @Published var pendingSecret: SecretPrompt?
     @Published var lastError: String?
@@ -197,7 +222,8 @@ final class AppModel: ObservableObject {
         var volume = SparsebundleManager().isAttached()
         var volumeIssue: String?
 
-        if !volume, installation.fuseTInstalled, installation.sshfsInstalled {
+        // The volume is needed by every protocol, independent of FUSE-T/sshfs.
+        if !volume {
             do {
                 try SparsebundleManager().ensureAttached()
                 volume = true
@@ -226,11 +252,11 @@ final class AppModel: ObservableObject {
     }
 
     private func autoConnect() async {
-        let ready = await MainActor.run { self.setup.isReady }
-        guard ready else { return }
-        let auto = await MainActor.run { self.connections.filter(\.autoConnect) }
+        let connections = self.connections
+        guard setup.isReady(for: connections) else { return }
+        let auto = connections.filter(\.autoConnect)
         for connection in auto {
-            await MainActor.run { self.connect(connection) }
+            connect(connection)
         }
     }
 
@@ -289,10 +315,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func addConnection(_ connection: Connection) {
+    func addConnection(
+        _ connection: Connection,
+        password: String? = nil,
+        savePassword: Bool = true
+    ) {
         do {
             // ConnectionStore assigns a unique name when one already exists.
             let stored = try store.add(connection)
+            if savePassword, let password, !password.isEmpty {
+                try KeychainStore.setPassword(password, for: stored.id)
+            }
             reloadConnections()
             if stored.autoConnect {
                 connect(stored)
@@ -515,7 +548,13 @@ final class AppModel: ObservableObject {
         guard engines[id] === engine else { return }
         engines[id] = nil
         masterDeadTicks[id] = nil
-        let reason = Self.sessionEndReason(status: status, log: engine.sshfsLogTail())
+        let reason = MountHealth.sessionEndReason(
+            connection: connection,
+            status: status,
+            // The sshfs log says nothing about a native mount; its own log is
+            // the mount attempt, not the reason the mount disappeared.
+            log: connection.protocolKind.isNative ? "" : engine.sshfsLogTail()
+        )
         Self.log.notice(
             "session ended \(connection.name, privacy: .public) status=\(status, privacy: .public): \(reason, privacy: .public)"
         )
@@ -623,16 +662,23 @@ final class AppModel: ObservableObject {
                   status(for: connection).isMounted
             else { continue }
 
-            let sshfsAlive = await Task.detached { engine.isRunning }.value
+            let backendAlive = await Task.detached { engine.isRunning }.value
             guard engines[id] === engine else { continue }
-            if !sshfsAlive {
+            if case .reconnect(let reason) = MountHealth.evaluate(
+                connection: connection,
+                backendRunning: backendAlive
+            ) {
                 engines[id] = nil
-                let reason = localized("连接已断开（sshfs 已退出）")
-                Self.log.error("health: sshfs gone for \(connection.name, privacy: .public)")
+                masterDeadTicks[id] = nil
+                Self.log.error("health: backend gone for \(connection.name, privacy: .public)")
                 statuses[id] = .failed(reason)
                 scheduleReconnect(connection, reason: reason)
                 continue
             }
+
+            // Native mounts have no ControlMaster: the mount table is the only
+            // liveness signal, and `ssh -O check` must never run for them.
+            guard connection.protocolKind.isSSHFamily else { continue }
 
             let masterAlive = await Task.detached { engine.masterIsRunning() }.value
             guard engines[id] === engine else { continue }
@@ -665,16 +711,6 @@ final class AppModel: ObservableObject {
         }
         retries[id] = nil
         scheduleReconnect(connection, reason: reason)
-    }
-
-    private static func sessionEndReason(status: Int32, log: String) -> String {
-        let base = localized("连接已断开（sshfs 退出码 %lld）", status)
-        let line = log
-            .split(whereSeparator: \.isNewline)
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .last { !$0.isEmpty }
-        guard let line, !line.isEmpty, line.count <= 160 else { return base }
-        return "\(base)：\(line)"
     }
 
     func trustHostKey(prompt: HostKeyPrompt) {

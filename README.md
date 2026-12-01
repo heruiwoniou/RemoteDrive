@@ -5,9 +5,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/macOS-13%2B%20arm64%20%7C%20x86__64-lightgrey)
 
-RemoteDrive is a macOS menu-bar app that mounts several SSH/SFTP remotes under a
-single **RemoteDrive** location in Finder, so you can browse and edit remote
-files with any app instead of switching between terminal `sshfs` commands.
+RemoteDrive is a macOS menu-bar app that mounts several SSH, SFTP, WebDAV and
+FTP remotes under a single **RemoteDrive** location in Finder, so you can
+browse and edit remote files with any app instead of switching between terminal
+`sshfs` commands.
 
 ```text
 Finder → Locations
@@ -30,6 +31,8 @@ sub-mounts use `nobrowse`, so they never show up as separate volumes.
 
 - Multiple connections under one Finder volume; connect and disconnect them
   independently.
+- SSH, SFTP, WebDAV (HTTP/HTTPS) and read-only FTP connections. WebDAV and FTP
+  use macOS's built-in NetFS stack, so they need no FUSE-T or sshfs.
 - Key, password, and `~/.ssh/config` alias authentication (aliases keep
   `ProxyJump`/`Include`/`IdentityFile` semantics).
 - Read-only connections.
@@ -53,12 +56,12 @@ connection, open the volume in Finder, and reach Settings and the update check.
 ## Requirements
 
 - macOS 13 Ventura or later (arm64 or x86_64).
-- [FUSE-T](https://www.fuse-t.org/) 1.2.9 or later (userspace FUSE; no kernel
-  extension).
-- `sshfs` 1.0.2 or later, from its own upstream installer (the FUSE-T installer
-  does not include it), expected at `/usr/local/bin/sshfs`.
-- Capable of reaching the remote hosts over SSH; no root access is needed at
-  runtime.
+- For SSH and SFTP connections: [FUSE-T](https://www.fuse-t.org/) 1.2.9 or
+  later (userspace FUSE; no kernel extension) and `sshfs` 1.0.2 or later, from
+  its own upstream installer (the FUSE-T installer does not include it),
+  expected at `/usr/local/bin/sshfs`. WebDAV and FTP connections use the
+  system's NetFS stack and need neither.
+- Capable of reaching the remote hosts; no root access is needed at runtime.
 
 Installing FUSE-T/sshfs needs an administrator's authorization. RemoteDrive
 downloads and opens the official installers for you; the password prompt comes
@@ -122,8 +125,9 @@ and the `com.remotedrive.app` preferences.
 ## How it works
 
 An APFS sparsebundle is attached as `/Volumes/RemoteDrive`. Each connection is
-an `sshfs` mount inside it, reused over a shared `ssh` ControlMaster. On quit,
-the app kills `sshfs` and the FUSE-T helper, and a separate
+a sub-mount inside it: SSH and SFTP use `sshfs` over a shared `ssh`
+ControlMaster, while WebDAV and FTP go through the system's NetFS stack (FTP is
+always read-only). On quit, the app stops its own processes, and a separate
 `remotedrive-unmount` process unmounts the sub-mounts and detaches the volume.
 
 The design and all known pitfalls are documented in
@@ -136,7 +140,7 @@ Requirements: CommandLineTools or Xcode with Swift 6, plus FUSE-T/sshfs for
 mount testing.
 
 ```bash
-swift build && swift test        # 173 swift-testing unit tests
+swift build && swift test        # 216 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

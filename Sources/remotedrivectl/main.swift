@@ -83,6 +83,14 @@ func parseArguments(
     return result
 }
 
+func parseBool(_ value: String) -> Bool? {
+    switch value.lowercased() {
+    case "true", "yes", "1": return true
+    case "false", "no", "0": return false
+    default: return nil
+    }
+}
+
 // MARK: - CLI
 
 struct CLI {
@@ -158,10 +166,15 @@ struct CLI {
                   管理 RemoteDrive sparsebundle。
 
               mount --name N --host H --user U --path P
-                    [--port P] [--key PATH] [--trust-host-key]
+                    [--port P] [--key PATH] [--protocol ssh|sftp|webdav|ftp] [--trust-host-key]
                     [--read-only] [--no-reconnect] [--askpass-from-env VAR]
+                    [--webdav-secure true|false] [--password-env VAR]
                   建立 ControlMaster、预检远端路径并挂载 sshfs。
                   默认使用 SSH agent；--key 指定私钥。
+                  --protocol 选择协议：ssh（默认）、sftp、webdav 或 ftp。
+                  WebDAV 用 --webdav-secure（默认 true）选择 https；FTP 固定只读
+                  （明文传输，仅用于可信网络）。两种原生协议的凭据都从
+                  --password-env 指定的环境变量读取，不经过命令行参数。
 
               mount --name N --ssh-config ALIAS --path P [options]
                   用 ~/.ssh/config 里的主机别名连接：主机、端口、用户、密钥、
@@ -526,7 +539,8 @@ struct CLI {
             args,
             valueOptions: [
                 "name", "host", "port", "user", "path", "key", "ssh-config",
-                "timeout", "server-alive-interval", "askpass-from-env"
+                "protocol", "timeout", "server-alive-interval", "askpass-from-env",
+                "webdav-secure", "password-env"
             ],
             flagOptions: ["trust-host-key", "read-only", "no-reconnect"]
         )
@@ -537,9 +551,65 @@ struct CLI {
         let reconnect = !parsed.flags.contains("no-reconnect")
         let timeout = Double(parsed.value("timeout") ?? "10") ?? 10
         let serverAliveInterval = Int(parsed.value("server-alive-interval") ?? "15") ?? 15
+        let protocolName = parsed.value("protocol") ?? "ssh"
+        guard let protocolKind = ConnectionProtocol(rawValue: protocolName) else {
+            emitError("--protocol 只支持 ssh、sftp、webdav 或 ftp")
+            return 2
+        }
+
+        var webdavSecure = true
+        if let rawSecure = parsed.value("webdav-secure") {
+            guard protocolKind == .webdav else {
+                emitError("--webdav-secure 只适用于 webdav")
+                return 2
+            }
+            guard let value = parseBool(rawSecure) else {
+                emitError("--webdav-secure 只接受 true 或 false")
+                return 2
+            }
+            webdavSecure = value
+        }
 
         let connection: Connection
-        if let alias = parsed.value("ssh-config"), !alias.isEmpty {
+        if protocolKind.isNative {
+            guard parsed.value("ssh-config") == nil, parsed.value("key") == nil else {
+                emitError("\(protocolKind.rawValue) 不支持 --ssh-config 或 --key")
+                return 2
+            }
+            if protocolKind == .ftp {
+                // Host-key trust and the askpass helper are SSH-only; an FTP
+                // secret comes from --password-env.
+                guard !parsed.flags.contains("trust-host-key"),
+                      parsed.value("askpass-from-env") == nil else {
+                    emitError("ftp 不支持 --trust-host-key 或 --askpass-from-env")
+                    return 2
+                }
+            }
+            let host = try parsed.required("host")
+            let username = try parsed.required("user")
+            let defaultPort: Int
+            switch protocolKind {
+            case .ftp: defaultPort = 21
+            case .webdav: defaultPort = webdavSecure ? 443 : 80
+            default: defaultPort = 22
+            }
+            let port = Int(parsed.value("port") ?? "\(defaultPort)") ?? defaultPort
+            connection = Connection(
+                name: name,
+                host: host,
+                port: port,
+                username: username,
+                remotePath: remotePath,
+                auth: .password,
+                protocolKind: protocolKind,
+                webdavSecure: webdavSecure,
+                // FTP is read-only by construction; validation rejects a
+                // writable FTP connection.
+                readOnly: protocolKind == .ftp ? true : readOnly,
+                reconnect: reconnect,
+                serverAliveInterval: serverAliveInterval
+            )
+        } else if let alias = parsed.value("ssh-config"), !alias.isEmpty {
             if parsed.value("host") != nil || parsed.value("user") != nil {
                 emitError("--ssh-config 与 --host/--user 不能同时使用")
                 return 2
@@ -553,6 +623,7 @@ struct CLI {
                 username: resolved?.user ?? NSUserName(),
                 remotePath: remotePath,
                 auth: .sshConfig,
+                protocolKind: protocolKind,
                 readOnly: readOnly,
                 reconnect: reconnect,
                 serverAliveInterval: serverAliveInterval
@@ -574,12 +645,23 @@ struct CLI {
                 username: username,
                 remotePath: remotePath,
                 auth: auth,
+                protocolKind: protocolKind,
                 readOnly: readOnly,
                 reconnect: reconnect,
                 serverAliveInterval: serverAliveInterval
             )
         }
         let engine = MountEngine(connection: connection)
+        if let envName = parsed.value("password-env") {
+            // Native credentials come from the environment, never argv: the
+            // secret must not show up in `ps` or a shell history.
+            engine.secretLookup = { _ in
+                guard let secret = ProcessInfo.processInfo.environment[envName],
+                      !secret.isEmpty
+                else { return nil }
+                return secret
+            }
+        }
         if let envName = parsed.value("askpass-from-env") {
             // Test hook: answer ssh prompts (password or key passphrase) from
             // an environment variable. The app instead asks Keychain/UI.
@@ -602,21 +684,45 @@ struct CLI {
                     case .hostKey:
                         emit("==> host key")
                     case .connecting:
-                        emit("==> SSH ControlMaster")
-                        emit("    \(RemoteDrivePaths.masterSocket(for: name).path)")
+                        if connection.protocolKind.isNative {
+                            emit(connection.protocolKind == .ftp ? "==> FTP" : "==> WebDAV")
+                            emit("    \(connection.displayDestination)")
+                        } else {
+                            emit("==> SSH ControlMaster")
+                            emit("    \(RemoteDrivePaths.masterSocket(for: name).path)")
+                        }
                     case .remotePath:
                         emit("==> remote path")
                         emit("    \(remotePath) OK")
                     case .mounting:
-                        emit("==> sshfs")
+                        if connection.protocolKind == .ftp {
+                            emit("==> FTP mount")
+                        } else if connection.protocolKind == .webdav {
+                            emit("==> WebDAV mount")
+                        } else {
+                            emit("==> sshfs")
+                        }
                     }
                 }
             )
             emit("MOUNTED \(outcome.mountPoint)")
             emit("  name: \(name)")
-            emit("  sshfs pid: \(outcome.sshfsPID.map(String.init) ?? "?")")
-            emit("  control socket: \(outcome.socketPath)")
-            emit("  log: \(RemoteDrivePaths.sshfsLog(for: name).path)")
+            if let pid = outcome.sshfsPID {
+                emit("  sshfs pid: \(pid)")
+            }
+            if let socketPath = outcome.socketPath {
+                emit("  control socket: \(socketPath)")
+            }
+            let logURL: URL
+            switch connection.protocolKind {
+            case .ssh, .sftp:
+                logURL = RemoteDrivePaths.sshfsLog(for: name)
+            case .webdav:
+                logURL = RemoteDrivePaths.webdavLog(for: name)
+            case .ftp:
+                logURL = RemoteDrivePaths.ftpLog(for: name)
+            }
+            emit("  log: \(logURL.path)")
             emit("按 Ctrl-C 断开。")
             runSupervisor(engine: engine, state: outcome.state)
         } catch let error as MountEngineError {
@@ -692,7 +798,14 @@ struct CLI {
         } else {
             for state in states.sorted(by: { $0.name < $1.name }) {
                 let mounted = MountTable.isMounted(state.mountPoint)
-                let running = state.sshfsPID.map(CleanupService.isProcessRunning) ?? false
+                let running: Bool
+                if let pid = state.sshfsPID {
+                    running = CleanupService.isProcessRunning(pid)
+                } else {
+                    // Native mounts have no app-owned process; the mount table
+                    // is the liveness signal.
+                    running = mounted
+                }
                 emit(
                     "\(state.name)\t\(mounted ? "mounted" : "not-mounted")\t"
                         + "pid=\(state.sshfsPID.map(String.init) ?? "-")\t"
@@ -735,16 +848,18 @@ struct CLI {
                 _ = CleanupService.forceUnmount(state.mountPoint)
                 _ = CleanupService.waitForUnmount(state.mountPoint, timeout: 5)
             }
-            _ = try? ProcessRunner.run(
-                executable: RemoteDrivePaths.ssh,
-                arguments: [
-                    "-S", state.socketPath,
-                    "-O", "exit",
-                    state.destination
-                ],
-                timeout: 10
-            )
-            try? FileManager.default.removeItem(atPath: state.socketPath)
+            if let socketPath = state.socketPath {
+                _ = try? ProcessRunner.run(
+                    executable: RemoteDrivePaths.ssh,
+                    arguments: [
+                        "-S", socketPath,
+                        "-O", "exit",
+                        state.destination
+                    ],
+                    timeout: 10
+                )
+                try? FileManager.default.removeItem(atPath: socketPath)
+            }
             if let supervisorPID = state.supervisorPID,
                CleanupService.isProcessRunning(supervisorPID) {
                 _ = CleanupService.terminate(

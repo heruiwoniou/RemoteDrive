@@ -92,13 +92,18 @@ enum DiskArbitrationUnmount {
             DADiskUnmountOptions(kDADiskUnmountOptionForce),
             { _, dissenter, rawContext in
                 guard let rawContext else { return }
+                // The callback can arrive long after `unmount` returned (a
+                // NetFS unmount waited ~90 s on the VM), so the context is
+                // passed retained and released here. Passing it unretained
+                // crashed the helper with EXC_BAD_ACCESS when the callback
+                // outlived the 8 s caller timeout.
                 let context = Unmanaged<UnmountContext>
                     .fromOpaque(rawContext)
-                    .takeUnretainedValue()
+                    .takeRetainedValue()
                 context.status = dissenter.map { DADissenterGetStatus($0) } ?? 0
                 context.callbackDone.signal()
             },
-            Unmanaged.passUnretained(context).toOpaque()
+            Unmanaged.passRetained(context).toOpaque()
         )
         // The thread (and the DA session) must outlive the request.
         _ = context.callbackDone.wait(timeout: .now() + 30)

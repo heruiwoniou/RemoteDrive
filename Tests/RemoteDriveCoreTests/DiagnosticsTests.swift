@@ -46,6 +46,79 @@ struct DiagnosticsTests {
         #expect(report.hasSuffix("\n"))
     }
 
+    @Test func redactsHTTPAndFTPUserInfo() {
+        let output = Diagnostics.redact(
+            "https://me:s3cret@example.com/dav\n"
+                + "ftp://me:s3cret@example.com/"
+        )
+        #expect(!output.contains("s3cret"))
+        #expect(output.contains("https://me:<redacted>@example.com/dav"))
+        #expect(output.contains("ftp://me:<redacted>@example.com/"))
+    }
+
+    /// A URL without userinfo can still have a port and a later `@` (an icon
+    /// variant, a query value). The redaction must not mistake the port for a
+    /// credential just because it sits before that `@`.
+    @Test func redactionLeavesPortsAndLaterAtSignsAlone() {
+        let input = "https://example.com:8443/icons/star@2x.png\n"
+            + "ftp://mirror.example.com:21/pub/file@2026.tar.gz"
+        #expect(Diagnostics.redact(input) == input)
+    }
+
+    @Test func diagnosticsIncludesWebDAVAndFTPLogs() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remotedrive-logs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let webdav = Connection(
+            name: "dav",
+            host: "example.com",
+            port: 443,
+            username: "me",
+            remotePath: "/dav",
+            auth: .password,
+            protocolKind: .webdav
+        )
+        let ftp = Connection(
+            name: "files",
+            host: "example.com",
+            port: 21,
+            username: "me",
+            remotePath: "/",
+            auth: .password,
+            protocolKind: .ftp,
+            readOnly: true
+        )
+        try Data("webdav mount ready\n".utf8)
+            .write(to: directory.appendingPathComponent("dav-webdav.log"))
+        try Data("ftp mount ready\n".utf8)
+            .write(to: directory.appendingPathComponent("files-ftp.log"))
+
+        let report = Diagnostics.makeReport(
+            connections: [webdav, ftp],
+            logsDirectory: directory
+        )
+        #expect(report.contains("-- dav webdav ("))
+        #expect(report.contains("-- files ftp ("))
+        #expect(report.contains("webdav mount ready"))
+        #expect(report.contains("ftp mount ready"))
+    }
+
+    @Test func reportNamesTheConnectionProtocol() {
+        let connection = Connection(
+            name: "dav-diag",
+            host: "example.com",
+            port: 443,
+            username: "me",
+            remotePath: "/dav",
+            auth: .agent,
+            protocolKind: .webdav
+        )
+        let report = Diagnostics.makeReport(connections: [connection])
+        #expect(report.contains("protocol=webdav"))
+    }
+
     @Test func writeCreatesPrivateFile() throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("remotedrive-diagnostics-\(UUID().uuidString)")

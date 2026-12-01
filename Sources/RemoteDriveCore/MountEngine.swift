@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 public enum MountStage: String, Sendable {
     case volume
@@ -11,7 +10,8 @@ public enum MountStage: String, Sendable {
 
 public struct MountOutcome: Sendable {
     public let mountPoint: String
-    public let socketPath: String
+    /// ControlMaster socket for the SSH family; nil for native backends.
+    public let socketPath: String?
     public let sshfsPID: Int32?
     public let state: RunState
 }
@@ -28,6 +28,10 @@ public enum MountEngineError: Error, CustomStringConvertible {
     case askpassUnavailable
     case askpassHelperMissing(String)
     case cancelled
+    case unsupportedProtocol(ConnectionProtocol)
+    case missingCredentials
+    case webDAVMount(String)
+    case ftpMount(String)
 
     public var description: String {
         switch self {
@@ -58,36 +62,62 @@ public enum MountEngineError: Error, CustomStringConvertible {
             return "找不到 askpass helper: \(path)"
         case .cancelled:
             return "连接已取消"
+        case .unsupportedProtocol(let kind):
+            return "暂不支持 \(kind.rawValue) 协议（将在后续版本提供）"
+        case .missingCredentials:
+            return "缺少凭据：请先为该连接保存密码"
+        case .webDAVMount(let detail):
+            return "WebDAV 挂载失败：\(detail)"
+        case .ftpMount(let detail):
+            return "FTP 挂载失败：\(detail)"
         }
     }
 }
 
-/// Mounts one connection: attach the shared volume, verify the host key,
-/// authenticate a ControlMaster, preflight the remote path, then start sshfs
-/// against that master.
+/// Mounts one connection: attach the shared volume, check the mount point,
+/// pick the backend for the connection's protocol, then record the run state.
 ///
-/// The engine owns the askpass socket and both helper processes, so `unmount`
-/// is the single cleanup path for callers such as the app and the CLI.
+/// Everything protocol-specific (host-key verification, ControlMaster, sshfs
+/// or NetFS) lives in a `MountBackend`. The engine owns the shared prologue and
+/// `unmount`/`prepareForQuit` are the single cleanup paths for callers such as
+/// the app and the CLI.
 public final class MountEngine {
     public let connection: Connection
     /// Called when OpenSSH asks for a secret. Runs on a background queue; the
     /// UI layer may block it while showing a prompt.
     public var secretProvider: ((AskpassRequest) -> AskpassResponse)?
-    /// Called after the askpass server starts, e.g. to surface a prompt.
-    public var secretPromptHandler: ((String) -> Void)?
+    /// Looks up a saved credential for native protocols (WebDAV and FTP). The
+    /// default is the same Keychain/secret-file path the app uses; the CLI and
+    /// tests replace it so a secret can come from the environment or a fake.
+    public var secretLookup: ((Connection) -> String?)? = {
+        KeychainStore.password(for: $0.id)
+    }
 
     private let stateLock = NSLock()
-    private var master: SSHMaster?
-    private var session: SSHFSSession?
-    private var askpassServer: AskpassServer?
+    private var backend: MountBackend?
     private var cancelled = false
+    private let backendFactory: (MountBackendRequest) throws -> MountBackend
 
-    public init(
+    public convenience init(
         connection: Connection,
         secretProvider: ((AskpassRequest) -> AskpassResponse)? = nil
     ) {
+        self.init(
+            connection: connection,
+            secretProvider: secretProvider,
+            backendFactory: MountBackendRouter.makeBackend(for:)
+        )
+    }
+
+    /// Test seam: substitutes the protocol router with a fake backend factory.
+    init(
+        connection: Connection,
+        secretProvider: ((AskpassRequest) -> AskpassResponse)? = nil,
+        backendFactory: @escaping (MountBackendRequest) throws -> MountBackend
+    ) {
         self.connection = connection
         self.secretProvider = secretProvider
+        self.backendFactory = backendFactory
     }
 
     public var isMounted: Bool {
@@ -95,30 +125,28 @@ public final class MountEngine {
     }
 
     public var sshfsPID: Int32? {
-        session?.pid
+        currentBackend()?.processPID
     }
 
-    /// sshfs is still running. Cheap (no process spawn); used by the app's
-    /// health check to catch a session that ended without the exit monitor.
+    /// The backend process is still running. Cheap (no process spawn); used by
+    /// the app's health check to catch a session that ended without the exit
+    /// monitor.
     public var isRunning: Bool {
-        session?.isRunning ?? false
+        currentBackend()?.isRunning ?? false
     }
 
-    /// Asks the ControlMaster whether it is still alive. Spawns `ssh -O check`,
-    /// so call it off the main thread.
+    /// Asks the transport whether it is still alive. For SSH this spawns
+    /// `ssh -O check`, so call it off the main thread.
     public func masterIsRunning() -> Bool {
-        stateLock.lock()
-        let master = self.master
-        stateLock.unlock()
-        return master?.check() ?? false
+        currentBackend()?.transportIsAlive() ?? false
     }
 
-    /// Tail of the sshfs log, for explaining why a session ended. Reads the log
-    /// file only; never touches the mount point.
+    /// Tail of the backend log, for explaining why a session ended. Reads the
+    /// log file only; never touches the mount point.
     public func sshfsLogTail(limit: Int = 600) -> String {
-        guard let data = try? Data(
-            contentsOf: RemoteDrivePaths.sshfsLog(for: connection.name)
-        ), !data.isEmpty
+        guard let url = currentBackend()?.logURL,
+              let data = try? Data(contentsOf: url),
+              !data.isEmpty
         else { return "" }
         let text = String(decoding: data, as: UTF8.self)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -138,8 +166,7 @@ public final class MountEngine {
         try RemoteDrivePaths.ensureDirectories()
 
         if let existing = try? RunStateStore.load(name: name),
-           let pid = existing.sshfsPID,
-           CleanupService.isProcessRunning(pid) {
+           let pid = Self.liveOwner(of: existing) {
             throw MountEngineError.alreadyMounted(
                 name: name,
                 pid: pid,
@@ -167,170 +194,141 @@ public final class MountEngine {
             throw MountEngineError.staleMount(mountPoint)
         }
 
-        progress?(.hostKey)
-        let configHost: SSHConfigHost?
-        if let alias = connection.configAlias {
-            // An ssh_config host may only be reachable through ProxyJump, and
-            // its trusted key already lives in the user's own known_hosts, so
-            // ssh-keyscan is skipped here and ssh verifies the key itself.
-            do {
-                configHost = try SSHConfig.resolve(alias: alias)
-            } catch let error as SSHConfigError {
-                throw MountEngineError.sshConfig(error.description)
-            } catch {
-                throw MountEngineError.sshConfig("\(error)")
-            }
-        } else {
-            configHost = nil
-            let hostKeyStore = HostKeyStore()
-            do {
-                _ = try hostKeyStore.verify(
-                    host: connection.host,
-                    port: connection.port,
-                    trustNew: trustNewHostKey
-                )
-            } catch HostKeyError.unknown(let keys) {
-                throw MountEngineError.trustRequired(keys)
-            } catch HostKeyError.changed(let old, let new) {
-                throw MountEngineError.unexpectedHostKeyChange(old, new)
-            }
-        }
+        let request = MountBackendRequest(
+            connection: connection,
+            mountPoint: mountPoint,
+            secretProvider: secretProvider,
+            secretLookup: secretLookup,
+            mountTimeout: mountTimeout,
+            trustNewHostKey: trustNewHostKey
+        )
+        let backend = try backendFactory(request)
+        stateLock.lock()
+        self.backend = backend
+        stateLock.unlock()
 
         do {
-            let askpass = try startAskpassIfNeeded()
-            setComponents(askpass: askpass, master: nil, session: nil)
+            try checkCancelled()
+            try backend.mount { stage in progress?(stage) }
             try checkCancelled()
 
-            let socketPath = RemoteDrivePaths.masterSocket(for: name).path
-            let masterConfiguration = SSHMasterConfiguration(
-                host: configHost?.hostname ?? connection.host,
-                port: configHost?.port ?? connection.port,
-                username: configHost?.user ?? connection.username,
-                sshConfigAlias: connection.configAlias,
-                socketPath: socketPath,
-                knownHostsPath: RemoteDrivePaths.knownHosts.path,
-                auth: connection.auth,
-                serverAliveInterval: connection.serverAliveInterval,
-                askpass: askpass?.configuration,
-                masterLogPath: RemoteDrivePaths.masterLog(for: name).path
-            )
-            let newMaster = SSHMaster(configuration: masterConfiguration)
-            progress?(.connecting)
-            do {
-                try newMaster.start()
-            } catch SSHMasterError.startFailed(let detail) {
-                if let alias = connection.configAlias,
-                   let mapped = Self.mapHostKeyFailure(alias: alias, output: detail) {
-                    throw mapped
-                }
-                throw SSHMasterError.startFailed(detail)
-            }
-            setComponents(askpass: askpass, master: newMaster, session: nil)
-            try checkCancelled()
-
-            progress?(.remotePath)
-            // `~/…` is the default in the editor, but neither the quoted
-            // preflight command nor sftp-server expands it; do it here over
-            // the authenticated connection.
-            let remotePath = try resolveRemotePath(master: newMaster)
-            try newMaster.preflightDirectory(
-                remotePath,
-                requireWritable: !connection.readOnly
-            )
-
-            let sessionConfiguration = SSHFSSessionConfiguration(
-                connectionName: name,
-                host: configHost?.hostname ?? connection.host,
-                port: configHost?.port ?? connection.port,
-                username: configHost?.user ?? connection.username,
-                sshConfigAlias: connection.configAlias,
-                remotePath: remotePath,
-                mountPoint: mountPoint,
-                controlPath: socketPath,
-                knownHostsPath: RemoteDrivePaths.knownHosts.path,
-                readOnly: connection.readOnly,
-                reconnect: connection.reconnect,
-                serverAliveInterval: connection.serverAliveInterval,
-                logPath: RemoteDrivePaths.sshfsLog(for: name).path
-            )
-            let newSession = SSHFSSession(configuration: sessionConfiguration)
-            setComponents(askpass: askpass, master: newMaster, session: newSession)
-            progress?(.mounting)
-            try newSession.mount(timeout: mountTimeout)
-            try checkCancelled()
-
+            let details = (backend as? BackendRunStateProviding)?.backendRunState
             let state = RunState(
                 name: name,
-                host: configHost?.hostname ?? connection.host,
-                port: configHost?.port ?? connection.port,
-                username: configHost?.user ?? connection.username,
-                remotePath: remotePath,
+                host: details?.host ?? connection.host,
+                port: details?.port ?? connection.port,
+                username: details?.username ?? connection.username,
+                remotePath: details?.remotePath ?? connection.remotePath,
                 mountPoint: mountPoint,
-                socketPath: socketPath,
-                sshfsPID: newSession.pid,
-                supervisorPID: getpid()
+                socketPath: details?.socketPath,
+                sshfsPID: backend.processPID,
+                supervisorPID: getpid(),
+                protocolKind: connection.protocolKind
             )
             try RunStateStore.save(state)
 
             return MountOutcome(
                 mountPoint: mountPoint,
-                socketPath: socketPath,
-                sshfsPID: newSession.pid,
+                socketPath: state.socketPath,
+                sshfsPID: backend.processPID,
                 state: state
             )
         } catch {
-            stopComponents()
+            stateLock.lock()
+            if self.backend === backend {
+                self.backend = nil
+            }
+            stateLock.unlock()
+            _ = backend.unmount()
             throw error
         }
     }
 
-    /// Stops sshfs, the ControlMaster, and askpass, then removes the run state.
+    /// Stops the backend, then removes the run state and mount point only when
+    /// the backend reports the mount is gone. Keeping both after a failed
+    /// unmount lets the next launch retry instead of orphaning the mount.
     /// Safe to call when nothing is mounted.
     public func unmount() {
         stateLock.lock()
         cancelled = true
+        let backend = self.backend
+        self.backend = nil
         stateLock.unlock()
-        stopComponents()
+
+        let mountPoint = RemoteDrivePaths.mountPoint(for: connection.name).path
+        guard Self.shouldClearAfterUnmount(
+            backendResult: backend?.unmount(),
+            mountPoint: mountPoint
+        ) else { return }
         RunStateStore.remove(name: connection.name)
-        CleanupService.removeMountPointIfEmpty(
-            RemoteDrivePaths.mountPoint(for: connection.name).path
-        )
+        CleanupService.removeMountPointIfEmpty(mountPoint)
     }
 
-    /// Quit path. Stops askpass, then terminates sshfs while the app is still
-    /// running: FUSE-T removes the mount itself in that case, which avoids the
-    /// dead-mount state that the after-quit helper cannot always clean up.
-    /// Everything else (volume detach, leftover state) is left to
-    /// `remotedrive-unmount`.
+    /// Whether an unmount attempt may remove the run state and mount point.
+    ///
+    /// A backend that reports success has already confirmed the mount is gone.
+    /// No backend is not the same thing: after a failed unmount the backend is
+    /// nil and the state is the only record tying a still-present mount to its
+    /// connection. Keep it so the next attempt (or launch) can retry; only a
+    /// mount that is really absent lets the state go.
+    static func shouldClearAfterUnmount(
+        backendResult: Bool?,
+        mountPoint: String
+    ) -> Bool {
+        if let backendResult { return backendResult }
+        return !MountTable.isMounted(mountPoint)
+    }
+
+    /// Quit path. Stops askpass, then terminates the backend process while the
+    /// app is still running: FUSE-T removes the mount itself in that case,
+    /// which avoids the dead-mount state that the after-quit helper cannot
+    /// always clean up. Everything else (volume detach, leftover state) is left
+    /// to `remotedrive-unmount`.
     public func prepareForQuit(wait seconds: TimeInterval = 2) {
         stateLock.lock()
         cancelled = true
-        let askpass = askpassServer
-        let session = self.session
-        askpassServer = nil
+        let backend = self.backend
         stateLock.unlock()
 
-        askpass?.stop()
-        session?.terminateForQuit(wait: seconds)
+        backend?.prepareForQuit(wait: seconds)
     }
 
-    /// Blocks until sshfs exits (or the session was never started).
+    /// Blocks until the backend process exits (or none was ever started).
     public func waitUntilExit() -> Int32? {
-        session?.waitUntilExit()
+        currentBackend()?.waitUntilExit()
     }
 
-    // MARK: - Private
+    // MARK: - Helpers
 
-    private func setComponents(
-        askpass: AskpassServer?,
-        master: SSHMaster?,
-        session: SSHFSSession?
-    ) {
+    /// The pid of the process still owning a recorded mount, if any.
+    ///
+    /// SSH-family state names sshfs; native state has no backend process, so
+    /// its supervisor plus the mount table are the evidence. Returning the
+    /// supervisor for a live native mount lets the app wait for the previous
+    /// instance instead of treating the mount as stale and unmounting it.
+    static func liveOwner(of state: RunState) -> Int32? {
+        if let pid = state.sshfsPID {
+            return CleanupService.isProcessRunning(pid) ? pid : nil
+        }
+        guard let supervisor = state.supervisorPID,
+              CleanupService.isProcessRunning(supervisor),
+              MountTable.isMounted(state.mountPoint)
+        else { return nil }
+        // A native mount's supervisor is this very process: the state was left
+        // by our own failed unmount (NetFS can refuse `umount` for ~90 s), not
+        // by another live instance. Treat it as stale so `mount()` reaches the
+        // mount-point probe and the app's stale-mount recovery instead of
+        // reporting `alreadyMounted` and dead-ending reconnect until relaunch.
+        if state.protocolKind.isNative, supervisor == getpid() {
+            return nil
+        }
+        return supervisor
+    }
+
+    private func currentBackend() -> MountBackend? {
         stateLock.lock()
-        askpassServer = askpass
-        self.master = master
-        self.session = session
-        stateLock.unlock()
+        defer { stateLock.unlock() }
+        return backend
     }
 
     private func checkCancelled() throws {
@@ -340,90 +338,5 @@ public final class MountEngine {
         if value {
             throw MountEngineError.cancelled
         }
-    }
-
-    private func stopComponents() {
-        stateLock.lock()
-        let session = self.session
-        let master = self.master
-        let askpass = askpassServer
-        self.session = nil
-        self.master = nil
-        askpassServer = nil
-        stateLock.unlock()
-
-        // Stop askpass first: closing its socket makes a pending helper fail
-        // immediately, so an in-flight `ssh -f` gives up instead of waiting
-        // for its full timeout.
-        askpass?.stop()
-        master?.stop()
-        session?.unmount()
-    }
-
-    private func startAskpassIfNeeded() throws -> AskpassServer? {
-        let kind = connection.auth.kind
-        let wantsAskpass = kind == .password
-            || kind == .keyboardInteractive
-            || kind == .sshConfig
-        guard let provider = secretProvider else {
-            // ssh_config connections can work without a prompt (agent, key
-            // without passphrase); SSHMaster then sets BatchMode=yes.
-            if kind == .password || kind == .keyboardInteractive {
-                throw MountEngineError.askpassUnavailable
-            }
-            return nil
-        }
-        guard wantsAskpass else { return nil }
-
-        let helper = RemoteDrivePaths.askpassHelper
-        guard FileManager.default.isExecutableFile(atPath: helper) else {
-            throw MountEngineError.askpassHelperMissing(helper)
-        }
-
-        let token = Self.randomToken()
-        let server = AskpassServer(
-            socketPath: RemoteDrivePaths.askpassSocket(for: connection.name).path,
-            token: token,
-            handler: provider
-        )
-        try server.start()
-        return server
-    }
-
-    private func resolveRemotePath(master: SSHMaster) throws -> String {
-        let path = connection.remotePath
-        guard RemotePath.requiresExpansion(path) else { return path }
-        do {
-            let home = try master.remoteHomeDirectory()
-            return try RemotePath.expand(path, home: home)
-        } catch let error as RemotePathError {
-            throw MountEngineError.remotePath(error.description)
-        } catch let error as SSHMasterError {
-            throw MountEngineError.remotePath(error.description)
-        }
-    }
-
-    /// Turns ssh's own host-key failure into a message that says what to do,
-    /// because alias connections are verified against ~/.ssh/known_hosts and
-    /// never reach the in-app trust sheet.
-    private static func mapHostKeyFailure(
-        alias: String,
-        output: String
-    ) -> MountEngineError? {
-        let text = output.lowercased()
-        guard text.contains("host key verification failed")
-            || text.contains("remote host identification has changed")
-        else { return nil }
-        let changed = text.contains("remote host identification has changed")
-        return .hostKeyVerificationFailed(alias: alias, changed: changed)
-    }
-
-    private static func randomToken() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        let result = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        if result != errSecSuccess {
-            return UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        }
-        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 }

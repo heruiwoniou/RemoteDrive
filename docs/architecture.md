@@ -1,6 +1,6 @@
 # RemoteDrive Architecture Design
 
-> Goal: provide a menu-bar app on macOS that mounts all SSH/SFTP remote directories under a single location in Finder called **RemoteDrive**. The Finder sidebar shows only one volume, `RemoteDrive`; all connections appear as subdirectories. WebDAV and FTP support are planned for Phase 4 ([roadmap.md](roadmap.md)).
+> Goal: provide a menu-bar app on macOS that mounts all SSH/SFTP remote directories under a single location in Finder called **RemoteDrive**. The Finder sidebar shows only one volume, `RemoteDrive`; all connections appear as subdirectories. WebDAV and FTP support landed in Phase 4 ([roadmap.md](roadmap.md)).
 
 ## 1. Product Constraints
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | Volume in Finder | APFS sparsebundle, volume name `RemoteDrive` | Regular users can create/mount it; appears automatically in Finder Locations; no root required; validated in Phase 0 |
 | Sub-mount | sshfs + `-o nobrowse` | Sub-mounts do not enter Finder Locations; Finder can still browse them normally |
-| Protocols | SSH today; WebDAV, FTP and a first-class SFTP type in Phase 4 | sshfs already speaks SFTP; macOS ships `mount_webdav` and `mount_ftp` |
+| Protocols | SSH and SFTP over sshfs; WebDAV and FTP over the NetFS stack | sshfs already speaks SFTP, but the shared SSH preflight needs shell exec; for native mounts macOS ships NetFS (`mount_webdav`/`mount_ftp` are disqualified by their credential handling) |
 | FUSE backend | FUSE-T 1.2.9 (MVP) | kext-free, relatively simple to install; validated in Phase 0 |
 | Authentication | SSH ControlMaster pre-authentication + sshfs reuse | FUSE-T sshfs hangs on authentication failure/bad paths; ControlMaster can fail cleanly |
 | Runtime privileges | No root | Both sparsebundle and FUSE-T NFS mounts are user-level; only installing FUSE-T requires admin |
@@ -253,6 +253,10 @@ Key points:
 - Redirect stderr to the log pipe to preserve error messages;
 - No shell is used; argv is passed directly via `Process.arguments`;
 - If FUSE-T is missing or sshfs does not exist, return `fuseMissing`/`sshfsMissing` before launching.
+- An SFTP connection reuses this backend and the same sshfs session unchanged. The
+  preflight that expands `~` and checks the remote directory runs a command through the
+  ControlMaster, so SFTP requires shell exec / a normal login shell; a server that only
+  exposes the sftp subsystem is not supported.
 
 ### 4.7 VolumeMonitor / Readiness Detection
 

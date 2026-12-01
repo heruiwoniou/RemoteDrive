@@ -9,26 +9,8 @@ import Testing
 @Suite("Run state and secret storage", .serialized)
 struct RunStateStoreTests {
     private func withTemporaryHome<T>(_ body: (URL) throws -> T) rethrows -> T {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("remotedrive-tests-\(UUID().uuidString)", isDirectory: true)
-        let previousHome = ProcessInfo.processInfo.environment["REMOTEDRIVE_HOME"]
-        let previousRuntime = ProcessInfo.processInfo.environment["REMOTEDRIVE_RUNTIME"]
-        setenv("REMOTEDRIVE_HOME", root.path, 1)
-        setenv("REMOTEDRIVE_RUNTIME", root.appendingPathComponent("runtime").path, 1)
-        defer {
-            if let previousHome {
-                setenv("REMOTEDRIVE_HOME", previousHome, 1)
-            } else {
-                unsetenv("REMOTEDRIVE_HOME")
-            }
-            if let previousRuntime {
-                setenv("REMOTEDRIVE_RUNTIME", previousRuntime, 1)
-            } else {
-                unsetenv("REMOTEDRIVE_RUNTIME")
-            }
-            try? FileManager.default.removeItem(at: root)
-        }
-        return try body(root)
+        // Shared lock with the other suites that override `REMOTEDRIVE_*`.
+        try RemoteDriveTestEnvironment.withTemporaryHome(body)
     }
 
     @Test func saveLoadRemoveRoundTrip() throws {
