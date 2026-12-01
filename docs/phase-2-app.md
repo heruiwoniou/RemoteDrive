@@ -95,7 +95,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Delete connection (context menu) | menu item "删除" ("Delete") takes effect; removed from both the list and `connections.json` |
 | Finder browsing | `/Volumes/RemoteDrive` opens in Finder; the subdirectory `loopback` is browsable (1 item) |
 | CLI regression | `Scripts/vm-phase1-test.sh` passes all 35 tests |
-| WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 25/25 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or WebDAV/CLI log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected with a WebDAV/NetFS error (the script dismisses the `webdav_cert_ui` helper it started) |
+| WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 26/26 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or WebDAV/CLI log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected by the certificate preflight (non-zero exit, an "untrusted certificate" error, no `webdav_cert_ui` helper and no sub-mount) |
 | FTP integration (phase 4) | `Scripts/vm-phase4-ftp-test.sh` passes 17/17 checks against a local pyftpdlib server: the mount is always read-only and `nobrowse`, listing/reading work, writes are rejected, neither `ps` nor the FTP log contains the credential, and unmount leaves no `ftpfs_agent` |
 | Quit regression (multi-protocol branch) | `Scripts/vm-quit-test.sh 3` passes 3/3 rounds with the two SSH autoConnect connections (one read-only): the app exits in 0.46–2.37 s, the helper removes both sub-mounts, leaves an empty run directory and detaches the volume, and no sshfs/helper/`--dontbrowse` strays remain |
 | Unit tests | `swift test` passes all 216 tests (available after accepting the Xcode 27.2 license) |
@@ -138,8 +138,8 @@ exposes the sidebar, and the VM's ssh session has no screen-recording permission
 "actually launches automatically after login" (requires logout/restart, see §5.9). The
 cross-protocol GUI launch → quit → relaunch round is not automated either: the phase-4 scripts
 exercise the CLI, and `Scripts/vm-quit-test.sh` covers the app's SSH autoConnect connections. The
-native `nobrowse` evidence is the mount-table flag; the manual Finder check (§5.25) is still owned
-by the user.
+native `nobrowse` evidence is the mount-table flag, and the Finder Locations check was completed
+manually with screenshots (`docs/phase-4-spike.md` §6): only `RemoteDrive` is listed.
 
 ## 5. New Pitfalls Encountered in This Phase
 

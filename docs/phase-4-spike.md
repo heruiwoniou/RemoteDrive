@@ -27,10 +27,12 @@ agent behind:
 - The legacy `mount_webdav` tool cannot take in-memory credentials: a URL with userinfo fails with
   exit 22 (`EINVAL`), and the tool exposes credentials in argv if they are ever passed that way.
   It is not the product route for WebDAV.
-- Finder's Locations check was deferred: `agent-desktop` is not installed in the guest and was not
-  installed. The `nobrowse` flag in the mount table is the provisional evidence (§3, §4, §5). The
-  manual Finder check is owned by Task 7 Step 6; until then the user must accept the mount-flag
-  evidence as provisional.
+- Finder's Locations check was deferred during the spike because `agent-desktop` is not installed
+  in the guest. The `nobrowse` flag in the mount table was the provisional evidence (§3, §4, §5).
+  The manual check has since been performed without accessibility tooling: two native `autoConnect`
+  mounts were created through the real app, Finder was opened at `/Volumes/RemoteDrive`, and the
+  screenshot showed Locations listing only `RemoteDrive` (plus the built-in volumes), with neither
+  `rd-native-dav` nor `rd-native-ftp` present (§6).
 
 ## 2. Test Servers
 
@@ -355,18 +357,25 @@ characters in real credentials will need percent-encoding when the URL is built 
 
 | Protocol / route | fstype in `mount` | `nobrowse` evidence | Credential exposure | Read-only | Unmount / agent exit | Test server |
 | --- | --- | --- | --- | --- | --- | --- |
-| WebDAV — `NetFSMountURLAsync` (+cancel) | `webdav` | `nobrowse` in mount line; Finder check deferred | user/password arguments; `webdavfs_agent` argv has no credentials; `ps` scan clean; authenticated 8081 works, wrong credential gives 80 | `MNT_RDONLY` enforced (`Read-only file system`); writable without the bit | `umount` 0; `webdavfs_agent` gone | WsgiDAV 4.4.1 (anonymous 8080; authenticated 8081 for the credential check) |
+| WebDAV — `NetFSMountURLAsync` (+cancel) | `webdav` | `nobrowse` in mount line; absent from Finder Locations (§6) | user/password arguments; `webdavfs_agent` argv has no credentials; `ps` scan clean; authenticated 8081 works, wrong credential gives 80 | `MNT_RDONLY` enforced (`Read-only file system`); writable without the bit | `umount` 0; `webdavfs_agent` gone | WsgiDAV 4.4.1 (anonymous 8080; authenticated 8081 for the credential check) |
 | WebDAV — `mount_webdav` | `webdav` | `nobrowse` in mount line | no in-memory parameter; URL userinfo fails exit 22; would be argv-visible | writable (unless `-o rdonly`) | `umount` 0; agent gone; call blocks ~90 s | WsgiDAV 4.4.1 |
-| FTP — `NetFSMountURLAsync` with URL userinfo | `nfs` | `nobrowse` in mount line; Finder check deferred | credential in the in-memory `CFURL` userinfo; `ftpfs_agent` argv and `ps` scan clean | always `read-only`; `touch` fails | `umount` 0; `ftpfs_agent` gone | pyftpdlib 2.1.0 |
+| FTP — `NetFSMountURLAsync` with URL userinfo | `nfs` | `nobrowse` in mount line; absent from Finder Locations (§6) | credential in the in-memory `CFURL` userinfo; `ftpfs_agent` argv and `ps` scan clean | always `read-only`; `touch` fails | `umount` 0; `ftpfs_agent` gone | pyftpdlib 2.1.0 |
 | FTP — `mount_ftp` | `nfs` | `-o nobrowse` adds the flag | **credential visible in `ftpfs_agent` argv** (`ftp://test:test@...`) | always `read-only` | `umount` 0; agent gone | pyftpdlib 2.1.0 |
 
 ## 6. Finder Locations Check
 
-`agent-desktop` is not installed in the guest and was not installed. The manual "does `spike-webdav`
-appear in Finder's Locations" check is therefore **deferred**. The manual check is owned by Task 7
-Step 6; until then the user must accept the mount-flag evidence as provisional. That evidence is
-the mount flag itself (`nobrowse` appears only when set, and both `mount_webdav -o nobrowse` and the
-NetFS `MNT_DONTBROWSE` bit produce it).
+`agent-desktop` is not installed in the guest, so the check was performed with plain screenshots
+instead of accessibility tooling. Two `autoConnect` native connections (a WebDAV mount and a
+read-only FTP mount) were installed in the real app's `connections.json`, the app was launched, both
+sub-mounts were confirmed in `MountTable`, and Finder was opened at `/Volumes/RemoteDrive`.
+`defaults read com.apple.finder ShowSidebar` was `1`, and the screenshot showed Finder's Locations
+section listing `iCloud Drive`, the user's home, `Macintosh HD`, `Guest`, `RemoteDrive`, `AirDrop`
+and `Trash` — **neither native sub-mount was listed**, while `/Volumes/RemoteDrive/<name>` stayed
+browsable and the app reported both connections as connected.
+
+The screenshot was taken twice (the original window and a fresh Finder window) with the same result.
+The mount flag remains the underlying mechanism: `nobrowse` appears only when set, and both
+`mount_webdav -o nobrowse` and the NetFS `MNT_DONTBROWSE` bit produce it.
 
 ## 7. Decision Gate
 
