@@ -168,6 +168,17 @@ enum NetFSClient {
         record(startMessage(for: request), for: request)
     }
 
+    /// Records that the mount was refused before NetFS ran (an untrusted
+    /// certificate, a malformed URL). The reason never contains the
+    /// credential.
+    static func logRefused(reason: String, for request: MountRequest) {
+        record(
+            "\(request.label) mount refused url=\(request.url.absoluteString) "
+                + "mount=\(request.mountPoint) reason=\(reason)",
+            for: request
+        )
+    }
+
     /// Mounts `request` and returns once the mount point is in `MountTable`
     /// (or NetFS reported success before the deadline). The deadline comes from
     /// `request.timeout`, so `--timeout` is honoured; an early mount ends the

@@ -10,6 +10,10 @@ import Foundation
 final class WebDAVBackend: MountBackend, BackendRunStateProviding {
     typealias MountClosure = (MountRequest) throws -> Void
     typealias LogClosure = (MountRequest) -> Void
+    /// Runs before NetFS sees the URL. HTTPS requests are checked against the
+    /// system trust store so an untrusted certificate never reaches the NetFS
+    /// certificate helper (issue #24).
+    typealias TrustCheck = (URL) throws -> Void
 
     private let connection: Connection
     private let mountPoint: String
@@ -17,6 +21,7 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
     /// How long NetFS may take before the request is cancelled and polled.
     let timeout: TimeInterval
     private let log: LogClosure
+    private let trustCheck: TrustCheck
     private let mountClosure: MountClosure
 
     private let stateLock = NSLock()
@@ -28,6 +33,7 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
         secretLookup: ((Connection) -> String?)?,
         timeout: TimeInterval = 15,
         log: @escaping LogClosure = NetFSClient.logStart,
+        trustCheck: @escaping TrustCheck = { try TLSTrust.verifySystemTrust(for: $0) },
         mount: @escaping MountClosure = { try NetFSClient.mount($0) }
     ) {
         self.connection = connection
@@ -35,6 +41,7 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
         self.secretLookup = secretLookup
         self.timeout = timeout
         self.log = log
+        self.trustCheck = trustCheck
         self.mountClosure = mount
     }
 
@@ -88,6 +95,22 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
             logURL: logURL,
             timeout: timeout
         )
+
+        // A certificate the system does not trust must never reach NetFS: it
+        // would spawn `webdav_cert_ui`, which can accept the certificate on the
+        // user's behalf (issue #24). `http` has no certificate, so the trust
+        // path is not entered at all.
+        if request.url.scheme?.lowercased() == "https" {
+            do {
+                try trustCheck(request.url)
+            } catch TLSTrust.Failure.untrusted(let host) {
+                NetFSClient.logRefused(reason: "证书不受信任", for: request)
+                throw MountEngineError.untrustedCertificate(host: host)
+            } catch {
+                NetFSClient.logRefused(reason: String(describing: error), for: request)
+                throw MountEngineError.webDAVMount(String(describing: error))
+            }
+        }
 
         log(request)
         progress(.mounting)

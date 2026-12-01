@@ -34,6 +34,7 @@ struct WebDAVBackendTests {
         mountPoint: String,
         secret: String? = "dav-test-credential",
         timeout: TimeInterval = 15,
+        trustCheck: @escaping (URL) throws -> Void = { _ in },
         mount: @escaping (MountRequest) throws -> Void
     ) -> WebDAVBackend {
         WebDAVBackend(
@@ -42,6 +43,7 @@ struct WebDAVBackendTests {
             secretLookup: { _ in secret },
             timeout: timeout,
             log: { _ in },
+            trustCheck: trustCheck,
             mount: mount
         )
     }
@@ -177,6 +179,71 @@ struct WebDAVBackendTests {
             trustNewHostKey: false
         )
         #expect(WebDAVBackend(request: request).timeout == 7)
+    }
+
+    /// The trust preflight must run against the URL NetFS will be given, so an
+    /// untrusted certificate is refused before NetFS spawns its certificate
+    /// helper (issue #24).
+    @Test func httpsIsTrustCheckedBeforeNetFSRuns() throws {
+        let mountPoint = makeMountPoint()
+        defer { rmdir(mountPoint) }
+
+        var checked: [URL] = []
+        try makeBackend(
+            connection: makeConnection(),
+            mountPoint: mountPoint,
+            trustCheck: { checked.append($0) }
+        ) { _ in }.mount(progress: { _ in })
+
+        #expect(checked.count == 1)
+        #expect(checked.first?.host == "example.com")
+        #expect(checked.first?.path == "/dav")
+        #expect(checked.first?.user == nil)
+    }
+
+    @Test func anUntrustedCertificateStopsTheMountBeforeNetFS() throws {
+        let mountPoint = makeMountPoint()
+        defer { rmdir(mountPoint) }
+
+        var mountCalled = false
+        let backend = makeBackend(
+            connection: makeConnection(),
+            mountPoint: mountPoint,
+            trustCheck: { _ in
+                throw TLSTrust.Failure.untrusted(host: "example.com")
+            }
+        ) { _ in mountCalled = true }
+
+        do {
+            try backend.mount(progress: { _ in })
+            Issue.record("an untrusted certificate must stop the mount")
+        } catch {
+            let description = String(describing: error)
+            #expect(description.contains("example.com"))
+            #expect(description.contains("证书"))
+        }
+        #expect(!mountCalled)
+    }
+
+    /// Plain `http` has no certificate, so the preflight must be skipped and
+    /// the mount must proceed even when the check is wired to fail.
+    @Test func plainHTTPSkipsTheCertificateCheck() throws {
+        let mountPoint = makeMountPoint()
+        defer { rmdir(mountPoint) }
+
+        var checked = false
+        var mounted = false
+        try makeBackend(
+            connection: makeConnection(secure: false),
+            mountPoint: mountPoint,
+            trustCheck: { _ in
+                checked = true
+                throw TLSTrust.Failure.untrusted(host: "example.com")
+            }
+        ) { _ in mounted = true }.mount(progress: { _ in })
+
+        #expect(!checked)
+        #expect(mounted)
     }
 }
 

@@ -128,4 +128,21 @@ struct StaleStateReconcilerTests {
             ) == 20
         )
     }
+
+    /// Native mounts are unmounted one after another, each with its own
+    /// 120-second budget, while the helper's watchdog is fixed. Two native
+    /// mounts that turn unmountable at staggered times could outlive it
+    /// (issue #27), so the watchdog must grow with the number of native states.
+    @Test func theHelperWatchdogCoversEveryNativeUnmountBudget() {
+        #expect(StaleStateReconciler.helperWatchdogSeconds(nativeStateCount: 0) == 180)
+        #expect(StaleStateReconciler.helperWatchdogSeconds(nativeStateCount: 1) == 180)
+        #expect(
+            StaleStateReconciler.helperWatchdogSeconds(nativeStateCount: 2)
+                == 180 + StaleStateReconciler.nativeUnmountRetrySeconds
+        )
+        #expect(
+            StaleStateReconciler.helperWatchdogSeconds(nativeStateCount: 3)
+                == 180 + 2 * StaleStateReconciler.nativeUnmountRetrySeconds
+        )
+    }
 }

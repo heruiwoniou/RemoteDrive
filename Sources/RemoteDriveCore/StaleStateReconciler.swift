@@ -16,6 +16,17 @@ public enum StaleStateReconciler {
     /// the volume behind.
     static let nativeUnmountRetrySeconds: TimeInterval = 120
 
+    /// The watchdog `remotedrive-unmount` runs under. Native states are
+    /// unmounted one after another, each with `nativeUnmountRetrySeconds`, so a
+    /// fixed budget would kill the helper mid-sweep when two native mounts turn
+    /// unmountable at staggered times (issue #27). The base covers the SSH/FUSE
+    /// work plus the first native budget; every additional native state adds
+    /// its own budget.
+    public static func helperWatchdogSeconds(nativeStateCount: Int) -> TimeInterval {
+        let extraNative = max(0, nativeStateCount - 1)
+        return 180 + nativeUnmountRetrySeconds * Double(extraNative)
+    }
+
     public struct Report: Sendable {
         public var removedStates: [String] = []
         public var unmounted: [String] = []

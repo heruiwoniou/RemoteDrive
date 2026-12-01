@@ -95,7 +95,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Delete connection (context menu) | menu item "删除" ("Delete") takes effect; removed from both the list and `connections.json` |
 | Finder browsing | `/Volumes/RemoteDrive` opens in Finder; the subdirectory `loopback` is browsable (1 item) |
 | CLI regression | `Scripts/vm-phase1-test.sh` passes all 35 tests |
-| WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 25/25 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or WebDAV/CLI log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected with a WebDAV/NetFS error (the script dismisses the `webdav_cert_ui` helper it started) |
+| WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 26/26 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or WebDAV/CLI log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected by the certificate preflight (non-zero exit, an "untrusted certificate" error, no `webdav_cert_ui` helper and no sub-mount) |
 | FTP integration (phase 4) | `Scripts/vm-phase4-ftp-test.sh` passes 17/17 checks against a local pyftpdlib server: the mount is always read-only and `nobrowse`, listing/reading work, writes are rejected, neither `ps` nor the FTP log contains the credential, and unmount leaves no `ftpfs_agent` |
 | Quit regression (multi-protocol branch) | `Scripts/vm-quit-test.sh 3` passes 3/3 rounds with the two SSH autoConnect connections (one read-only): the app exits in 0.46–2.37 s, the helper removes both sub-mounts, leaves an empty run directory and detaches the volume, and no sshfs/helper/`--dontbrowse` strays remain |
 | Unit tests | `swift test` passes all 216 tests (available after accepting the Xcode 27.2 license) |
@@ -138,8 +138,8 @@ exposes the sidebar, and the VM's ssh session has no screen-recording permission
 "actually launches automatically after login" (requires logout/restart, see §5.9). The
 cross-protocol GUI launch → quit → relaunch round is not automated either: the phase-4 scripts
 exercise the CLI, and `Scripts/vm-quit-test.sh` covers the app's SSH autoConnect connections. The
-native `nobrowse` evidence is the mount-table flag; the manual Finder check (§5.25) is still owned
-by the user.
+native `nobrowse` evidence is the mount-table flag, and the Finder Locations check was completed
+manually with screenshots (`docs/phase-4-spike.md` §6): only `RemoteDrive` is listed.
 
 ## 5. New Pitfalls Encountered in This Phase
 
@@ -928,6 +928,18 @@ which is the same Keychain/0600-file path the app already used. The CLI's `--pas
 replaces the lookup with an environment read, so the secret never appears in argv. A missing or empty
 credential fails with `MountEngineError.missingCredentials` before NetFS is called.
 
+**Certificate preflight**: NetFS ignores `kNAUIOptionNoUI` for an untrusted certificate and spawns
+`webdav_cert_ui`; the mount never appears, and a user who clicks through the helper silently accepts
+the certificate for every later mount. `WebDAVBackend` therefore calls `TLSTrust.verifySystemTrust`
+for `https` URLs before NetFS sees them: a `HEAD` request over an ephemeral `URLSession` with the
+system trust store, a five-second cap, and a classification that turns the server-certificate
+`URLError` codes (untrusted, bad date, not yet valid, unknown root) into
+`MountEngineError.untrustedCertificate(host:)`. Everything else — `http`, a refused connection, a
+timeout, a 401/404 answer — is left to NetFS, so the preflight can never refuse a mount that would
+have worked. The refusal is logged to `<name>-webdav.log` without the credential, and no
+`webdav_cert_ui` process is spawned. Self-signed servers therefore need their CA in the system
+keychain (or `http`), which is the intended fix rather than a prompt.
+
 **Setup readiness**: `SetupStatus.isReady(for:)` always requires the volume, but requires FUSE-T and
 sshfs only when an SSH/SFTP connection exists (or when the list is empty, so the first-launch wizard
 still installs them). `checkSetup()` now attaches the volume whenever it is missing, independent of
@@ -949,16 +961,19 @@ immediate relaunch would mistake a live WebDAV mount for stale and unmount it.
 
 Tests: `WebDAVBackendTests` (URL has no user/credential, `nobrowse` always and `MNT_RDONLY` only when
 read-only, missing credential fails before the injected mount closure runs, a `-6602` status becomes
-a readable WebDAV error) and `SetupStatusTests` (native-only profiles need no FUSE-T/sshfs, SSH/SFTP
-still needs both, the volume is always required, and the continue path is offered only while the
-volume is ready and the missing prerequisite is the SSH pair). `MountBackendRoutingTests` covers the
+a readable WebDAV error, `https` is trust-checked before NetFS, `http` never enters the trust path,
+and an untrusted certificate stops the mount with an error naming the host), `TLSTrustTests` (the
+server-certificate `URLError` codes are classified as certificate failures while refused
+connections/timeouts are not, `http` is not checked, and the failure names the host) and
+`SetupStatusTests` (native-only profiles need no FUSE-T/sshfs, SSH/SFTP still needs both, the volume
+is always required, and the continue path is offered only while the volume is ready and the missing
+prerequisite is the SSH pair). `MountBackendRoutingTests` covers the
 WebDAV/SSH routing and the FTP routing added in §5.26, and `NetFSCompletionWaitTests` pins the early
 mount-table poll, completion precedence and deadline. `Scripts/vm-phase4-webdav-test.sh` starts a
 local WsgiDAV server and checks the mount point/`nobrowse`, read/write, read-only rejection, unmount
-and agent exit, the absent credential in `ps`, and a self-signed HTTPS rejection. NetFS opens its
-`webdav_cert_ui` helper for an untrusted certificate even with `kNAUIOptionNoUI`; the mount never
-appears, and the script dismisses the helper it started so the next attempt is not blocked. That
-helper is a product concern if a user actually points a connection at a self-signed server.
+and agent exit, the absent credential in `ps`, and a self-signed HTTPS rejection: the mount exits
+non-zero with the certificate error, no `webdav_cert_ui` helper is spawned, and no sub-mount is left
+behind.
 
 ### 5.26 FTP mounts are read-only and carry the credential only in memory
 
@@ -1081,12 +1096,16 @@ therefore could not clear the sub-mount with the short SSH/FUSE-T retry window. 
 mount there is no state file to name the protocol: a `webdav` fstype identifies WebDAV, while NetFS
 FTP reports `nfs` (the same fstype as a FUSE-T sshfs sub-mount, `docs/phase-4-spike.md` §4.2), so FTP
 is identified by its `ftp://` mount source and the absence of an sshfs owner. SSH-family mounts keep
-the requested budget.
+the requested budget. Because the helper unmounts native states one at a time, its watchdog is sized
+from the number of native states: `StaleStateReconciler.helperWatchdogSeconds(nativeStateCount:)` is
+180 seconds plus one more 120-second budget per native state beyond the first, so a sweep can no
+longer be killed halfway through and leave a sub-mount (and its run state) for the next launch.
 `DiskArbitrationUnmount` also keeps its callback context alive with `passRetained`/`takeRetainedValue`:
 the DiskArbitration callback can fire after the 8-second caller timeout and the worker's reference is
 gone, which crashed the helper with EXC_BAD_ACCESS (`remotedrive-unmount-2026-12-01-035059.ips`).
-Test: `StaleStateReconcilerTests.nativeMountsGetALongerUnmountBudget`. VM evidence: a launch → quit →
-relaunch round with an autoConnect WebDAV and an autoConnect read-only FTP connection (see
+Tests: `StaleStateReconcilerTests.nativeMountsGetALongerUnmountBudget` and
+`StaleStateReconcilerTests.theHelperWatchdogCoversEveryNativeUnmountBudget`. VM evidence: a launch →
+quit → relaunch round with an autoConnect WebDAV and an autoConnect read-only FTP connection (see
 `docs/phase-4-spike.md` and the fix report) now leaves no sub-mounts, agents, or run state behind.
 
 ## 6. Known Gaps

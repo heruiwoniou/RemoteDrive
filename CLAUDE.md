@@ -6,7 +6,7 @@ A macOS menu-bar app: mount multiple SSH/SFTP remote directories under a single 
 ## Build and Verification
 
 ```bash
-swift build && swift test        # Unit tests must all pass (currently 216)
+swift build && swift test        # Unit tests must all pass (currently 224)
 Scripts/build-app.sh             # Debug app bundle (host architecture)
 Scripts/build-app.sh release     # Universal (arm64 + x86_64) release bundle
 Scripts/build-dmg.sh             # Universal DMG + SHA-256 in build/
