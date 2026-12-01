@@ -203,6 +203,17 @@ else
   ok "no process command line carries the credential"
 fi
 
+# The docs claim neither a process command line nor a log carries the
+# credential; scan both the backend log and the CLI's own output.
+log_leaks=0
+for log in "$HOME/Library/Logs/RemoteDrive/$NAME-webdav.log" "/tmp/rd-$NAME.log"; do
+  if [ -f "$log" ] && grep -qF "$PASS" "$log"; then
+    bad "credential visible in $log"
+    log_leaks=1
+  fi
+done
+[ "$log_leaks" -eq 0 ] && ok "no WebDAV log carries the credential"
+
 # A mount of the same WebDAV URL at a second mount point is refused with
 # EEXIST, so the read-only case runs after the writable mount is gone.
 echo "== unmount =="

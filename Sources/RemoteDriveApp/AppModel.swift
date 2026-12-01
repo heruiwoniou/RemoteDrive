@@ -77,6 +77,16 @@ struct SetupStatus {
         guard requiresSSHDependencies(for: connections) else { return true }
         return fuseTInstalled && sshfsInstalled
     }
+
+    /// Whether the setup page may be left aside: the volume is ready and the
+    /// only thing missing is the SSH family's FUSE-T/sshfs pair. WebDAV/FTP
+    /// users (and a first launch that wants them) must not be trapped on the
+    /// setup page by dependencies they do not need.
+    func canContinueWithoutSSHDependencies(for connections: [Connection]) -> Bool {
+        guard volumeReady, volumeIssue == nil else { return false }
+        guard requiresSSHDependencies(for: connections) else { return false }
+        return !(fuseTInstalled && sshfsInstalled)
+    }
 }
 
 @MainActor
@@ -91,6 +101,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var connections: [Connection] = []
     @Published private(set) var statuses: [UUID: ConnectionStatus] = [:]
     @Published var setup = SetupStatus()
+    /// Session-only: the user chose to continue past the setup page while the
+    /// SSH dependencies are missing. Never persisted, so the setup page is back
+    /// on the next launch unless the dependencies are installed.
+    @Published var setupDeferred = false
     @Published var pendingHostKey: HostKeyPrompt?
     @Published var pendingSecret: SecretPrompt?
     @Published var lastError: String?

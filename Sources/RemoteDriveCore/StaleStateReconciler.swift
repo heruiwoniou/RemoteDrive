@@ -7,6 +7,15 @@ import Foundation
 /// FUSE mount with filesystem APIs blocks forever, so reconciliation never
 /// stats a mount point.
 public enum StaleStateReconciler {
+    /// How long a native NetFS mount gets before teardown gives up.
+    ///
+    /// `NetFSMountURLAsync`'s completion can lag a usable mount by ~90 s
+    /// (docs/phase-4-spike.md), and until it arrives `umount -f` reports EBUSY.
+    /// A quit right after a native mount appears must therefore keep retrying
+    /// well past the short SSH/FUSE-T budget, or it leaves the sub-mount and
+    /// the volume behind.
+    static let nativeUnmountRetrySeconds: TimeInterval = 120
+
     public struct Report: Sendable {
         public var removedStates: [String] = []
         public var unmounted: [String] = []
@@ -77,7 +86,13 @@ public enum StaleStateReconciler {
 
             var cleared = true
             if MountTable.isMounted(state.mountPoint) {
-                if unmountWithRetries(state.mountPoint, seconds: retrySeconds) {
+                if unmountWithRetries(
+                    state.mountPoint,
+                    seconds: unmountRetrySeconds(
+                        for: state,
+                        requested: retrySeconds
+                    )
+                ) {
                     report.unmounted.append(state.mountPoint)
                 } else {
                     // Keep the state file: it is the only record that ties this
@@ -104,16 +119,10 @@ public enum StaleStateReconciler {
         // an earlier crash, an app that quit mid-mount, or an older build.
         // A state still owned by a live app (either because we are not forcing,
         // or because it belongs to a newer instance) is not a leftover.
-        let known = Set(
-            states
-                .filter { state in
-                    if let protected = protectSupervisorPID,
-                       state.supervisorPID == protected {
-                        return true
-                    }
-                    return !force && isStateAlive(state)
-                }
-                .map { MountTable.standardizedPath($0.mountPoint) }
+        let known = protectedMountPaths(
+            entryStates: states,
+            protectedSupervisorPID: protectSupervisorPID,
+            force: force
         )
         let volume = MountTable.standardizedPath(RemoteDrivePaths.volumeRoot.path) + "/"
         for entry in MountTable.entries() {
@@ -143,7 +152,13 @@ public enum StaleStateReconciler {
             CleanupService.terminateHelper(
                 volname: (path as NSString).lastPathComponent
             )
-            if unmountWithRetries(entry.mountPoint, seconds: retrySeconds) {
+            if unmountWithRetries(
+                entry.mountPoint,
+                seconds: unmountRetrySeconds(
+                    forFileSystemType: entry.fileSystemType,
+                    requested: retrySeconds
+                )
+            ) {
                 report.unmounted.append(entry.mountPoint)
             } else {
                 report.failures.append(
@@ -248,6 +263,72 @@ public enum StaleStateReconciler {
             CleanupService.removeMountPointIfEmpty(mountPoint)
         }
         return cleared
+    }
+
+    /// Mount points the orphan sweep must leave alone. Starts from the states
+    /// read at `reconcile` entry, then re-reads the run-state directory
+    /// immediately before the sweep: a mount created while reconciliation was
+    /// running has no sshfs owner to find, so only its fresh state file proves
+    /// it is not an orphan.
+    static func protectedMountPaths(
+        entryStates: [RunState],
+        protectedSupervisorPID: Int32?,
+        force: Bool
+    ) -> Set<String> {
+        var paths = Set(
+            entryStates
+                .filter { state in
+                    if let protected = protectedSupervisorPID,
+                       state.supervisorPID == protected {
+                        return true
+                    }
+                    return !force && isStateAlive(state)
+                }
+                .map { MountTable.standardizedPath($0.mountPoint) }
+        )
+
+        // Re-read rather than extending the entry snapshot: a newer state may
+        // have appeared after the loop above started. Native states have no
+        // sshfs pid, so a live supervisor (or a live owner backed by a mount
+        // table entry) is the evidence that protects them.
+        for state in (try? RunStateStore.loadAll()) ?? [] {
+            if let protected = protectedSupervisorPID,
+               state.supervisorPID == protected {
+                paths.insert(MountTable.standardizedPath(state.mountPoint))
+                continue
+            }
+            if let supervisor = state.supervisorPID,
+               CleanupService.isProcessRunning(supervisor) {
+                paths.insert(MountTable.standardizedPath(state.mountPoint))
+                continue
+            }
+            if MountTable.isMounted(state.mountPoint),
+               let pid = state.sshfsPID,
+               CleanupService.isProcessRunning(pid) {
+                paths.insert(MountTable.standardizedPath(state.mountPoint))
+            }
+        }
+        return paths
+    }
+
+    /// The retry budget for one mount. Native NetFS mounts get a longer one:
+    /// until the async mount request completes (~90 s after the mount appears)
+    /// the kernel refuses `umount` with EBUSY.
+    static func unmountRetrySeconds(
+        for state: RunState,
+        requested: TimeInterval
+    ) -> TimeInterval {
+        isSSHFamily(state) ? requested : max(requested, nativeUnmountRetrySeconds)
+    }
+
+    /// Same budget for an orphan mount, which has no state file to name its
+    /// protocol; the kernel's filesystem type identifies NetFS mounts.
+    static func unmountRetrySeconds(
+        forFileSystemType fileSystemType: String,
+        requested: TimeInterval
+    ) -> TimeInterval {
+        let isNative = fileSystemType == "webdav" || fileSystemType == "ftp"
+        return isNative ? max(requested, nativeUnmountRetrySeconds) : requested
     }
 
     /// Only SSH-family mounts start sshfs, a ControlMaster and an askpass

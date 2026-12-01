@@ -165,12 +165,15 @@ final class SSHMountBackend: MountBackend, BackendRunStateProviding {
     }
 
     /// Stops sshfs, the ControlMaster, and askpass. Safe to call when nothing
-    /// is mounted.
-    func unmount() {
+    /// is mounted. Returns whether the mount point is gone afterwards; a
+    /// still-mounted leftover must keep its run state for the next retry.
+    @discardableResult
+    func unmount() -> Bool {
         stateLock.lock()
         cancelled = true
         stateLock.unlock()
         stopComponents()
+        return !MountTable.isMounted(mountPoint)
     }
 
     /// Quit path. Stops askpass, then terminates sshfs while the app is still

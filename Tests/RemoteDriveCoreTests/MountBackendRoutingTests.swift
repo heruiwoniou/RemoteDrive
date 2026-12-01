@@ -47,6 +47,7 @@ enum RemoteDriveTestEnvironment {
 final class FakeBackend: MountBackend {
     var didMount = false
     var didUnmount = false
+    var unmountResult = true
     var mountError: Error?
     var processPID: Int32? { nil }
     var isRunning = true
@@ -55,7 +56,10 @@ final class FakeBackend: MountBackend {
         didMount = true
         if let mountError { throw mountError }
     }
-    func unmount() { didUnmount = true }
+    func unmount() -> Bool {
+        didUnmount = true
+        return unmountResult
+    }
     func prepareForQuit(wait: TimeInterval) {}
     func waitUntilExit() -> Int32? { nil }
     func transportIsAlive() -> Bool { true }
@@ -123,6 +127,34 @@ struct MountBackendRoutingTests {
             }
             #expect(fake.didMount)
             #expect(fake.didUnmount)
+        }
+    }
+
+    /// `unmount` must not delete the only record of a mount that is still
+    /// there: the next launch needs the run state (and the mount point) to
+    /// retry the teardown instead of treating the mount as an orphan.
+    @Test func aFailedUnmountKeepsTheRunStateAndMountPoint() throws {
+        try RemoteDriveTestEnvironment.withTemporaryHome { _ in
+            let fake = FakeBackend()
+            let engine = makeEngine(connection: sftpConnection(), fake: fake)
+            _ = try engine.mount(trustNewHostKey: false, ensureVolume: false)
+
+            let name = "route-sftp"
+            let state = try #require(try RunStateStore.load(name: name))
+            try FileManager.default.createDirectory(
+                atPath: state.mountPoint,
+                withIntermediateDirectories: true
+            )
+
+            fake.unmountResult = false
+            engine.unmount()
+            #expect(try RunStateStore.load(name: name) != nil)
+            #expect(FileManager.default.fileExists(atPath: state.mountPoint))
+
+            fake.unmountResult = true
+            engine.unmount()
+            #expect(try RunStateStore.load(name: name) == nil)
+            #expect(!FileManager.default.fileExists(atPath: state.mountPoint))
         }
     }
 

@@ -9,8 +9,8 @@ public struct RunState: Codable, Sendable {
     public var mountPoint: String
     /// ControlMaster socket for the SSH family; nil for native mounts.
     public var socketPath: String?
-    /// The backend process pid: sshfs for SSH/SFTP, the filesystem agent for
-    /// native protocols.
+    /// The backend process pid: sshfs for SSH/SFTP. Native protocols have no
+    /// process we own (NetFS owns the filesystem agent), so it stays nil.
     public var sshfsPID: Int32?
     public var supervisorPID: Int32?
     public var startedAt: Date

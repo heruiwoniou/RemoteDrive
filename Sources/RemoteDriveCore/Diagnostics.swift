@@ -94,18 +94,18 @@ public enum Diagnostics {
             case .webdav:
                 appendLog(
                     "\(name) webdav",
-                    url: logs.appendingPathComponent(
-                        "\(name)-webdav.log",
-                        isDirectory: false
+                    url: RemoteDrivePaths.webdavLog(
+                        for: connection.displayName,
+                        directory: logs
                     ),
                     to: &lines
                 )
             case .ftp:
                 appendLog(
                     "\(name) ftp",
-                    url: logs.appendingPathComponent(
-                        "\(name)-ftp.log",
-                        isDirectory: false
+                    url: RemoteDrivePaths.ftpLog(
+                        for: connection.displayName,
+                        directory: logs
                     ),
                     to: &lines
                 )

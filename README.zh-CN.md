@@ -126,7 +126,7 @@ NetFS（FTP 固定只读）。退出应用时先结束自己的进程，再由�
 需要 CommandLineTools 或带 Swift 6 的 Xcode；挂载测试还需要 FUSE-T/sshfs。
 
 ```bash
-swift build && swift test        # 203 个 swift-testing 单元测试
+swift build && swift test        # 214 个 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

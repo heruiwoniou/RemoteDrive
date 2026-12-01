@@ -140,7 +140,7 @@ Requirements: CommandLineTools or Xcode with Swift 6, plus FUSE-T/sshfs for
 mount testing.
 
 ```bash
-swift build && swift test        # 203 swift-testing unit tests
+swift build && swift test        # 214 swift-testing unit tests
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

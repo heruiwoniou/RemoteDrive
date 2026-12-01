@@ -33,12 +33,14 @@ struct WebDAVBackendTests {
         connection: Connection,
         mountPoint: String,
         secret: String? = "dav-test-credential",
+        timeout: TimeInterval = 15,
         mount: @escaping (MountRequest) throws -> Void
     ) -> WebDAVBackend {
         WebDAVBackend(
             connection: connection,
             mountPoint: mountPoint,
             secretLookup: { _ in secret },
+            timeout: timeout,
             log: { _ in },
             mount: mount
         )
@@ -147,5 +149,80 @@ struct WebDAVBackendTests {
         #expect(request.url.port == 8080)
         #expect(request.url.user == nil)
         #expect(request.url.password == nil)
+    }
+
+    /// `--timeout` / `MountEngine.mount(mountTimeout:)` must reach NetFS
+    /// instead of being replaced by the old hard-coded 15 seconds.
+    @Test func mountTimeoutReachesTheMountRequest() throws {
+        let mountPoint = makeMountPoint()
+        defer { rmdir(mountPoint) }
+
+        var captured: MountRequest?
+        try makeBackend(
+            connection: makeConnection(),
+            mountPoint: mountPoint,
+            timeout: 3
+        ) { captured = $0 }.mount(progress: { _ in })
+
+        #expect(try #require(captured).timeout == 3)
+    }
+
+    @Test func requestTimeoutIsUsedForTheDefaultMount() throws {
+        let request = MountBackendRequest(
+            connection: makeConnection(),
+            mountPoint: makeMountPoint(),
+            secretProvider: nil,
+            secretLookup: { _ in "secret" },
+            mountTimeout: 7,
+            trustNewHostKey: false
+        )
+        #expect(WebDAVBackend(request: request).timeout == 7)
+    }
+}
+
+@Suite("NetFS completion wait")
+struct NetFSCompletionWaitTests {
+    /// A mount that appears in `MountTable` before the completion callback
+    /// must end the wait immediately, not after the full deadline.
+    @Test func anEarlyMountEndsTheWaitWithoutWaitingForTheDeadline() {
+        var now = Date(timeIntervalSince1970: 0)
+        var polls = 0
+        let outcome = NetFSClient.waitForCompletion(
+            timeout: 15,
+            now: { now },
+            completionStatus: { nil },
+            isMounted: {
+                polls += 1
+                return polls == 2
+            },
+            sleep: { now = now.addingTimeInterval($0) }
+        )
+
+        #expect(outcome == .appeared)
+        #expect(polls == 2)
+        #expect(now.timeIntervalSince1970 < 15)
+    }
+
+    @Test func aCompletionCallbackWinsOverTheMountTable() {
+        let outcome = NetFSClient.waitForCompletion(
+            timeout: 15,
+            now: { Date(timeIntervalSince1970: 0) },
+            completionStatus: { -6602 },
+            isMounted: { true },
+            sleep: { _ in }
+        )
+        #expect(outcome == .completed(-6602))
+    }
+
+    @Test func theDeadlineIsReportedWhenNothingAppears() {
+        var now = Date(timeIntervalSince1970: 0)
+        let outcome = NetFSClient.waitForCompletion(
+            timeout: 1,
+            now: { now },
+            completionStatus: { nil },
+            isMounted: { false },
+            sleep: { now = now.addingTimeInterval($0) }
+        )
+        #expect(outcome == .deadline)
     }
 }

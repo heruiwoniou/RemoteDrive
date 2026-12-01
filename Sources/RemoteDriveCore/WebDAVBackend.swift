@@ -14,6 +14,8 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
     private let connection: Connection
     private let mountPoint: String
     private let secretLookup: ((Connection) -> String?)?
+    /// How long NetFS may take before the request is cancelled and polled.
+    let timeout: TimeInterval
     private let log: LogClosure
     private let mountClosure: MountClosure
 
@@ -24,12 +26,14 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
         connection: Connection,
         mountPoint: String,
         secretLookup: ((Connection) -> String?)?,
+        timeout: TimeInterval = 15,
         log: @escaping LogClosure = NetFSClient.logStart,
         mount: @escaping MountClosure = { try NetFSClient.mount($0) }
     ) {
         self.connection = connection
         self.mountPoint = mountPoint
         self.secretLookup = secretLookup
+        self.timeout = timeout
         self.log = log
         self.mountClosure = mount
     }
@@ -38,7 +42,8 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
         self.init(
             connection: request.connection,
             mountPoint: request.mountPoint,
-            secretLookup: request.secretLookup
+            secretLookup: request.secretLookup,
+            timeout: request.mountTimeout
         )
     }
 
@@ -80,7 +85,8 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
             password: password,
             mountPoint: mountPoint,
             readOnly: connection.readOnly,
-            logURL: logURL
+            logURL: logURL,
+            timeout: timeout
         )
 
         log(request)
@@ -94,11 +100,12 @@ final class WebDAVBackend: MountBackend, BackendRunStateProviding {
         }
     }
 
-    func unmount() {
+    @discardableResult
+    func unmount() -> Bool {
         stateLock.lock()
         cancelled = true
         stateLock.unlock()
-        _ = CleanupService.forceUnmountAndWait(mountPoint, timeout: 5)
+        return CleanupService.forceUnmountAndWait(mountPoint, timeout: 5)
     }
 
     /// No helper process to stop. The detached `remotedrive-unmount` helper

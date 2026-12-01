@@ -169,16 +169,24 @@ public enum RemoteDrivePaths {
     }
 
     /// Log of the native WebDAV mount attempt (NetFS status, never credentials).
-    public static func webdavLog(for name: String) -> URL {
-        logsDirectory.appendingPathComponent(
+    /// `directory` lets Diagnostics read a test fixture instead of the real
+    /// log directory.
+    public static func webdavLog(
+        for name: String,
+        directory: URL = logsDirectory
+    ) -> URL {
+        directory.appendingPathComponent(
             "\(ConnectionName.sanitize(name))-webdav.log",
             isDirectory: false
         )
     }
 
     /// Log of the native FTP mount attempt (NetFS status, never credentials).
-    public static func ftpLog(for name: String) -> URL {
-        logsDirectory.appendingPathComponent(
+    public static func ftpLog(
+        for name: String,
+        directory: URL = logsDirectory
+    ) -> URL {
+        directory.appendingPathComponent(
             "\(ConnectionName.sanitize(name))-ftp.log",
             isDirectory: false
         )

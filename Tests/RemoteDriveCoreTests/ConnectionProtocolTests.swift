@@ -15,6 +15,7 @@ struct ConnectionProtocolTests {
         """
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("conn-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
         try Data(json.utf8).write(to: url)
         let store = ConnectionStore(fileURL: url)
         #expect(try store.load().first?.protocolKind == .ssh)

@@ -15,6 +15,10 @@ struct SetupView: View {
         model.setup.requiresSSHDependencies(for: model.connections)
     }
 
+    private var bothSSHDependenciesInstalled: Bool {
+        model.setup.fuseTInstalled && model.setup.sshfsInstalled
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("RemoteDrive 需要准备环境")
@@ -52,13 +56,11 @@ struct SetupView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !isReady {
+            if !isReady, needsSSH, !bothSSHDependenciesInstalled {
                 Text("安装过程需要管理员密码，RemoteDrive 不会代你执行。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                if needsSSH {
-                    Link("打开 FUSE-T 下载页", destination: URL(string: "https://www.fuse-t.org")!)
-                }
+                Link("打开 FUSE-T 下载页", destination: URL(string: "https://www.fuse-t.org")!)
             }
 
             HStack {
@@ -67,6 +69,15 @@ struct SetupView: View {
                 }
                 if isReady {
                     Button("打开 RemoteDrive") { model.revealVolume() }
+                } else if model.setup.canContinueWithoutSSHDependencies(
+                    for: model.connections
+                ) {
+                    // WebDAV/FTP do not need FUSE-T or sshfs. A user who only
+                    // wants those protocols must be able to add a connection
+                    // instead of being trapped on the setup page.
+                    Button("继续（无需 SSH）") {
+                        model.setupDeferred = true
+                    }
                 }
             }
             Spacer()
@@ -415,7 +426,9 @@ struct ConnectionEditor: View {
                     )
                     TextField("用户名", text: $username)
                     SecureField("密码", text: $password)
-                    Toggle("保存到钥匙串", isOn: $savePassword)
+                    // NetFS has no connect-time prompt for native protocols, so
+                    // there is no way to use an unsaved credential. Hide the
+                    // choice and always store it in the Keychain.
                     if protocolKind == .ftp {
                         Text("FTP 使用明文传输，请仅用于可信网络")
                             .font(.caption)
@@ -533,6 +546,9 @@ struct ConnectionEditor: View {
             // 21 FTP), and FTP is always read-only.
             if kind.isNative {
                 useSSHConfig = false
+                // Native protocols have no connect-time prompt, so their
+                // credential is always saved.
+                savePassword = true
                 switch kind {
                 case .webdav:
                     if port == "22" || port == "21" { port = "443" }
@@ -546,6 +562,9 @@ struct ConnectionEditor: View {
             } else {
                 if port == "443" || port == "21" { port = "22" }
                 if remotePath == "/" { remotePath = "~/" }
+                // FTP forces read-only; leaving it must not leak the toggle
+                // into an SSH connection that should default to writable.
+                readOnly = false
             }
         }
         .task(id: sshAlias) {
@@ -691,17 +710,21 @@ struct ConnectionEditor: View {
             return
         }
 
+        // Native protocols cannot prompt at connect time, so their credential
+        // is always saved (the editor hides the toggle for them).
+        let shouldSavePassword = protocolKind.isNative ? true : savePassword
+
         if isNew {
             model.addConnection(
                 updated,
                 password: password.isEmpty ? nil : password,
-                savePassword: savePassword
+                savePassword: shouldSavePassword
             )
         } else {
             model.updateConnection(
                 updated,
                 password: password.isEmpty ? nil : password,
-                savePassword: savePassword
+                savePassword: shouldSavePassword
             )
         }
         dismiss()

@@ -29,6 +29,7 @@ struct FTPBackendTests {
         connection: Connection,
         mountPoint: String,
         secret: String? = "ftp-test-credential",
+        timeout: TimeInterval = 15,
         log: @escaping (MountRequest) -> Void = { _ in },
         mount: @escaping (MountRequest) throws -> Void
     ) -> FTPBackend {
@@ -36,6 +37,7 @@ struct FTPBackendTests {
             connection: connection,
             mountPoint: mountPoint,
             secretLookup: { _ in secret },
+            timeout: timeout,
             log: log,
             mount: mount
         )
@@ -152,5 +154,32 @@ struct FTPBackendTests {
         }
         #expect(!mountCalled)
         #expect(!MountTable.isMounted(mountPoint))
+    }
+
+    /// `--timeout` must reach NetFS rather than the old hard-coded 15 s.
+    @Test func mountTimeoutReachesTheMountRequest() throws {
+        let mountPoint = makeMountPoint()
+        defer { rmdir(mountPoint) }
+
+        var captured: MountRequest?
+        try makeBackend(
+            connection: makeConnection(),
+            mountPoint: mountPoint,
+            timeout: 3
+        ) { captured = $0 }.mount(progress: { _ in })
+
+        #expect(try #require(captured).timeout == 3)
+    }
+
+    @Test func requestTimeoutIsUsedForTheDefaultMount() throws {
+        let request = MountBackendRequest(
+            connection: makeConnection(),
+            mountPoint: makeMountPoint(),
+            secretProvider: nil,
+            secretLookup: { _ in "secret" },
+            mountTimeout: 7,
+            trustNewHostKey: false
+        )
+        #expect(FTPBackend(request: request).timeout == 7)
     }
 }

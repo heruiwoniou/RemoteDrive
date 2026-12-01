@@ -113,7 +113,7 @@ Scripts/
 - [x] `StaleStateReconciler` cleans up leftover mounts and state after a crash
 - [x] Automatic leftover-mount cleanup: when a connection hits `staleMount`, clean up that mount point
   precisely and then reconnect; fall back to DiskArbitration when `umount` is refused (phase-2 §5.12)
-- [x] XCTest / swift-testing (`swift test`, 203 tests)
+- [x] XCTest / swift-testing (`swift test`, 214 tests)
 - [x] Login item (`SMAppService`, the toggle on the preferences 「通用」 (General) page)
 - [x] `~/.ssh/config` host-alias connections (GUI editor + `remotedrivectl --ssh-config` / `ssh-hosts`)
 - [x] Preferences window (General / New Connection / Advanced pages, including opening the main window at launch)
@@ -203,8 +203,10 @@ connection.
 - `MountEngine` becomes a router over per-protocol backends:
   - **SSH** — the existing sshfs + ControlMaster path, unchanged;
   - **SFTP** — the same sshfs transport, because sshfs itself speaks SFTP. The
-    separate type exists so the editor says what the server offers and so servers
-    that only expose the sftp subsystem are covered;
+    separate type exists so the editor says what the server offers. sshfs still
+    runs the SSH backend's shell preflight (remote path check and `$HOME`
+    expansion over the ControlMaster), so SFTP requires shell exec / a normal
+    login shell; a server that only exposes the sftp subsystem is out of scope;
   - **WebDAV** — macOS's built-in NetFS stack (`NetFSMountURLAsync`, no new
     dependency), http and https, read-only option, and `nobrowse` so only
     `RemoteDrive` appears in Finder. `mount_webdav` cannot take in-memory
@@ -234,8 +236,9 @@ connection.
 - [x] Backend abstraction in `MountEngine`/`RunState`; routing tests; diagnostics
       name the protocol and the correct log.
 - [x] SFTP as an explicit protocol over the existing sshfs transport; verify
-      password, key and agent auth, and a server that only exposes the sftp
-      subsystem.
+      password, key and agent auth on a server that allows shell exec (sshfs's
+      preflight runs a command over the ControlMaster), not a shell-less sftp-only
+      server.
 - [x] WebDAV backend: NetFS launch, https certificates through the
       system trust store, read-only mounts, `nobrowse`, unmount/reconnect, and a
       VM test against a local WebDAV server (read, write, quit cleanup).

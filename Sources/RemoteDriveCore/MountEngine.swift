@@ -86,9 +86,7 @@ public final class MountEngine {
     /// Called when OpenSSH asks for a secret. Runs on a background queue; the
     /// UI layer may block it while showing a prompt.
     public var secretProvider: ((AskpassRequest) -> AskpassResponse)?
-    /// Called after the askpass server starts, e.g. to surface a prompt.
-    public var secretPromptHandler: ((String) -> Void)?
-    /// Looks up a saved credential for native protocols (WebDAV today). The
+    /// Looks up a saved credential for native protocols (WebDAV and FTP). The
     /// default is the same Keychain/secret-file path the app uses; the CLI and
     /// tests replace it so a secret can come from the environment or a fake.
     public var secretLookup: ((Connection) -> String?)? = {
@@ -241,13 +239,15 @@ public final class MountEngine {
                 self.backend = nil
             }
             stateLock.unlock()
-            backend.unmount()
+            _ = backend.unmount()
             throw error
         }
     }
 
-    /// Stops the backend, then removes the run state. Safe to call when nothing
-    /// is mounted.
+    /// Stops the backend, then removes the run state and mount point only when
+    /// the backend reports the mount is gone. Keeping both after a failed
+    /// unmount lets the next launch retry instead of orphaning the mount.
+    /// Safe to call when nothing is mounted.
     public func unmount() {
         stateLock.lock()
         cancelled = true
@@ -255,7 +255,9 @@ public final class MountEngine {
         self.backend = nil
         stateLock.unlock()
 
-        backend?.unmount()
+        // No backend means nothing was ever mounted (or it was already torn
+        // down), so the recorded state is stale and can go.
+        guard backend?.unmount() ?? true else { return }
         RunStateStore.remove(name: connection.name)
         CleanupService.removeMountPointIfEmpty(
             RemoteDrivePaths.mountPoint(for: connection.name).path

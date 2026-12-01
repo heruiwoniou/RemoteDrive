@@ -9,7 +9,7 @@ The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / 
 
 ```bash
 swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
-swift test                      # swift-testing unit tests (currently 203)
+swift test                      # swift-testing unit tests (currently 214)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
@@ -121,7 +121,14 @@ changes with real input.
 - When you need to pass a path to the system, use `CFURLCreateWithFileSystemPath` (that is how the DiskArbitration
   path does it).
 - When `umount -f` is refused (EPERM), fall back to `DiskArbitrationUnmount` (`DADiskUnmount` + force). It must run
-  on a dedicated thread with a timeout, and only one in-flight attempt is allowed per mount point.
+  on a dedicated thread with a timeout, and only one in-flight attempt is allowed per mount point. The callback can
+  arrive long after the caller's 8-second timeout (a NetFS unmount took ~90 seconds on the VM), so its context is
+  passed with `Unmanaged.passRetained` and released with `takeRetainedValue`; passing it unretained crashed the
+  helper with EXC_BAD_ACCESS once the callback outlived the worker. Do not "simplify" that back.
+- Native NetFS mounts get a 120-second unmount retry budget (`StaleStateReconciler.nativeUnmountRetrySeconds`)
+  instead of the short SSH/FUSE-T budget: until the async `NetFSMountURLAsync` request completes (~90 seconds after
+  the mount appears) the kernel refuses `umount -f` with EBUSY, so a quit right after a native mount must keep
+  retrying or it leaves the sub-mount and volume behind.
 - Uninterruptible kernel calls cannot be time-limited from inside the process, so `remotedrive-unmount` has a
   180-second watchdog: on timeout it logs and calls `_exit(1)`, leaving no zombie helper.
 
@@ -152,6 +159,9 @@ changes with real input.
 - `MountEngine` only routes; every protocol-specific step lives in a `MountBackend`
   (`SSHMountBackend`, `WebDAVBackend`, `FTPBackend`). Do not add protocol branches to the engine's
   mount prologue.
+- `MountBackend.unmount()` returns `Bool` (true = the mount point is gone). `MountEngine.unmount()` removes
+  the run state and mount point only on true; a false result keeps both so the next launch retries.
+  The fake backend in tests carries the same contract.
 - `MountEngine.isRunning` means "the backend is still there": the sshfs process for `.ssh`/`.sftp`,
   the mount-table entry for `.webdav`/`.ftp`. `masterIsRunning`/`transportIsAlive` is an SSH-only
   probe; the health check must not call it for native connections.
@@ -164,9 +174,17 @@ changes with real input.
   diagnostics report.
 - Both native mounts set `MNT_DONTBROWSE`, so Finder lists only `RemoteDrive`. FTP always adds
   `MNT_RDONLY`; validation also rejects a writable FTP connection.
-- NetFS's completion block can lag ~90 seconds. `NetFSClient` cancels at the deadline and accepts
-  the mount when `MountTable` shows it; never wait synchronously for the callback on the main
-  thread.
+- NetFS's completion block can lag ~90 seconds. `NetFSClient` waits `MountRequest.timeout` (from
+  `MountEngine.mount(mountTimeout:)` / `--timeout`, default 15 s), polls `MountTable` between
+  completion checks, and cancels at the deadline; never wait synchronously for the callback on the
+  main thread.
+- `SetupStatus.canContinueWithoutSSHDependencies` is the first-launch escape hatch: with the volume
+  ready and only FUSE-T/sshfs missing, the setup page offers 「继续（无需 SSH）」 and the main window
+  opens for WebDAV/FTP. Never gate native connections on the SSH pair.
+- `StaleStateReconciler.protectedMountPaths` re-reads the run-state directory immediately before the
+  orphan sweep. Native states have no sshfs owner, so a live supervisor (or a live owner backed by a
+  mount-table entry) must make the state known; otherwise a fresh native mount created during a
+  relaunch is swept away.
 - Diagnostics include `<name>-webdav.log` and `<name>-ftp.log` for the matching connection. The
   URL redaction excludes `/` from the userinfo groups so `host:port/path@something` survives.
 

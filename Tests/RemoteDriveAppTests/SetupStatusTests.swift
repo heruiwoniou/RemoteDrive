@@ -59,4 +59,34 @@ struct SetupStatusTests {
         // FUSE-T and sshfs prerequisites are still part of readiness.
         #expect(!status(volume: true).isReady(for: []))
     }
+
+    /// A first launch that only wants WebDAV/FTP must not be trapped on the
+    /// setup page: the SSH dependency rows are what block readiness, so the
+    /// view can offer a non-blocking continue action.
+    @Test func canContinueWhileOnlySSHDependenciesAreMissing() {
+        // First launch: no connections yet, so the SSH pair is assumed needed.
+        #expect(status(volume: true).canContinueWithoutSSHDependencies(for: []))
+        #expect(status(volume: true, fuseT: true).canContinueWithoutSSHDependencies(for: []))
+        #expect(status(volume: true, sshfs: true).canContinueWithoutSSHDependencies(for: []))
+        // An SSH/SFTP connection exists and the pair is incomplete.
+        #expect(
+            status(volume: true).canContinueWithoutSSHDependencies(
+                for: [connection(.sftp)]
+            )
+        )
+        // Nothing is missing (or the native-only profile is already ready).
+        #expect(
+            !status(volume: true, fuseT: true, sshfs: true)
+                .canContinueWithoutSSHDependencies(for: [])
+        )
+        #expect(
+            !status(volume: true)
+                .canContinueWithoutSSHDependencies(for: [connection(.webdav)])
+        )
+        // The volume is not optional: without it there is nothing to continue.
+        #expect(
+            !status(volume: false, issue: "name conflict")
+                .canContinueWithoutSSHDependencies(for: [])
+        )
+    }
 }

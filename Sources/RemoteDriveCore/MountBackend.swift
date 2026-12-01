@@ -1,7 +1,7 @@
 import Foundation
 
-/// One mount implementation behind `MountEngine`: sshfs today, native NetFS
-/// backends (WebDAV/FTP) later.
+/// One mount implementation behind `MountEngine`: sshfs for the SSH family,
+/// native NetFS for WebDAV/FTP.
 ///
 /// The engine owns everything protocol-independent (volume attach, mount-point
 /// probe, run state, cleanup) and drives a backend through this seam.
@@ -13,7 +13,9 @@ protocol MountBackend: AnyObject {
     /// no log yet.
     var logURL: URL? { get }
     func mount(progress: (MountStage) -> Void) throws
-    func unmount()
+    /// Stops the backend and reports whether its mount point is gone. A `false`
+    /// result means the run state and mount point must survive for a retry.
+    func unmount() -> Bool
     func prepareForQuit(wait: TimeInterval)
     func waitUntilExit() -> Int32?
     /// Whether the transport behind the mount is still alive.

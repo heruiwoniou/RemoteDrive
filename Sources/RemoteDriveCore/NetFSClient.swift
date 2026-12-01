@@ -28,6 +28,10 @@ struct MountRequest {
     /// Log file for the attempt. Optional so tests can mount without touching
     /// the log directory.
     let logURL: URL?
+    /// How long to wait for NetFS's completion callback before cancelling and
+    /// polling the mount table. Comes from `MountEngine.mount(mountTimeout:)`
+    /// (`--timeout` in the CLI).
+    var timeout: TimeInterval = 15
     /// How the credential reaches NetFS. WebDAV uses the default; FTP passes
     /// `.urlUserinfo`.
     var credentialPlacement: CredentialPlacement = .separateArguments
@@ -70,6 +74,41 @@ struct MountRequest {
 /// stat-ed or read: a half-built remote filesystem could block the first
 /// lookup forever.
 enum NetFSClient {
+    /// How the wait for NetFS ended.
+    enum WaitOutcome: Equatable {
+        /// The completion callback arrived with this status.
+        case completed(Int32)
+        /// The mount point appeared in `MountTable` before the callback.
+        case appeared
+        /// Neither happened before the deadline.
+        case deadline
+    }
+
+    /// Waits for the mount to become usable without blocking for the full
+    /// deadline when it appears early. The completion callback can lag a
+    /// usable mount by ~90 s (docs/phase-4-spike.md), so the mount table is
+    /// polled between completion checks. Exposed for unit tests.
+    static func waitForCompletion(
+        timeout: TimeInterval,
+        pollInterval: TimeInterval = 0.1,
+        now: () -> Date = Date.init,
+        completionStatus: () -> Int32?,
+        isMounted: () -> Bool,
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) -> WaitOutcome {
+        let deadline = now().addingTimeInterval(timeout)
+        while now() < deadline {
+            if let status = completionStatus() { return .completed(status) }
+            if isMounted() { return .appeared }
+            sleep(pollInterval)
+        }
+        // One last look: the mount or callback may have landed exactly at the
+        // deadline.
+        if let status = completionStatus() { return .completed(status) }
+        if isMounted() { return .appeared }
+        return .deadline
+    }
+
     enum MountError: Error, Equatable, CustomStringConvertible {
         /// A positive errno or a negative OSStatus from NetFS.
         case status(Int32)
@@ -130,13 +169,15 @@ enum NetFSClient {
     }
 
     /// Mounts `request` and returns once the mount point is in `MountTable`
-    /// (or NetFS reported success before the deadline).
+    /// (or NetFS reported success before the deadline). The deadline comes from
+    /// `request.timeout`, so `--timeout` is honoured; an early mount ends the
+    /// wait immediately instead of blocking for the full deadline.
     static func mount(
         _ request: MountRequest,
-        timeout: TimeInterval = 15,
         pollTimeout: TimeInterval = 5
     ) throws {
         let started = Date()
+        let timeout = request.timeout
 
         let openOptions = NSMutableDictionary()
         openOptions[kNAUIOptionKey as String] = kNAUIOptionNoUI
@@ -167,7 +208,6 @@ enum NetFSClient {
             : nil
 
         let completion = CompletionBox()
-        let finished = DispatchSemaphore(value: 0)
         let queue = DispatchQueue(label: "com.remotedrive.netfs.mount")
         var requestID: AsyncRequestID?
 
@@ -182,7 +222,6 @@ enum NetFSClient {
             queue
         ) { status, _, _ in
             completion.set(Int32(status))
-            finished.signal()
         }
 
         if initialStatus != 0 {
@@ -196,8 +235,12 @@ enum NetFSClient {
             throw MountError.status(code)
         }
 
-        if finished.wait(timeout: .now() + timeout) == .success {
-            let status = completion.status ?? 0
+        switch waitForCompletion(
+            timeout: timeout,
+            completionStatus: { completion.status },
+            isMounted: { MountTable.isMounted(request.mountPoint) }
+        ) {
+        case .completed(let status):
             if status == 0 {
                 record(
                     "\(request.label) mount ready url=\(request.url.absoluteString) status=0 "
@@ -213,6 +256,20 @@ enum NetFSClient {
                 for: request
             )
             throw MountError.status(status)
+        case .appeared:
+            // The mount is usable. Leave the request alone: its completion
+            // callback may still arrive ~90 s later, exactly as it did when the
+            // old code waited for the deadline before cancelling. Cancelling a
+            // healthy mount early was observed to leave the NetFS agent in a
+            // state that later refused `umount` (docs/phase-2-app.md §5.28).
+            record(
+                "\(request.label) mount ready url=\(request.url.absoluteString) status=0 "
+                    + "(appeared in mount table) elapsed=\(elapsed(since: started))",
+                for: request
+            )
+            return
+        case .deadline:
+            break
         }
 
         // The completion block can lag the usable mount by ~90 s. Cancel the

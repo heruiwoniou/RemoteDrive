@@ -103,6 +103,8 @@
 "APFS sparsebundle，挂载后出现在 Finder 的「位置」中" = "APFS sparsebundle; appears in Finder's Locations after mounting";
 "安装 FUSE-T 后回到这里点「重新检测」。安装过程需要管理员密码，RemoteDrive 不会代你执行。" = "After installing FUSE-T, come back and click Check Again. Installation requires an administrator password; RemoteDrive will not do it for you.";
 "安装过程需要管理员密码，RemoteDrive 不会代你执行。" = "Installation asks for an administrator password; RemoteDrive does not run it for you.";
+"继续（无需 SSH）" = "Continue (No SSH Needed)";
+"环境准备…" = "Setup…";
 "打开 FUSE-T 下载页" = "Open FUSE-T Download Page";
 "重新检测" = "Check Again";
 "打开 RemoteDrive" = "Open RemoteDrive";
