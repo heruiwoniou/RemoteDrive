@@ -255,13 +255,28 @@ public final class MountEngine {
         self.backend = nil
         stateLock.unlock()
 
-        // No backend means nothing was ever mounted (or it was already torn
-        // down), so the recorded state is stale and can go.
-        guard backend?.unmount() ?? true else { return }
+        let mountPoint = RemoteDrivePaths.mountPoint(for: connection.name).path
+        guard Self.shouldClearAfterUnmount(
+            backendResult: backend?.unmount(),
+            mountPoint: mountPoint
+        ) else { return }
         RunStateStore.remove(name: connection.name)
-        CleanupService.removeMountPointIfEmpty(
-            RemoteDrivePaths.mountPoint(for: connection.name).path
-        )
+        CleanupService.removeMountPointIfEmpty(mountPoint)
+    }
+
+    /// Whether an unmount attempt may remove the run state and mount point.
+    ///
+    /// A backend that reports success has already confirmed the mount is gone.
+    /// No backend is not the same thing: after a failed unmount the backend is
+    /// nil and the state is the only record tying a still-present mount to its
+    /// connection. Keep it so the next attempt (or launch) can retry; only a
+    /// mount that is really absent lets the state go.
+    static func shouldClearAfterUnmount(
+        backendResult: Bool?,
+        mountPoint: String
+    ) -> Bool {
+        if let backendResult { return backendResult }
+        return !MountTable.isMounted(mountPoint)
     }
 
     /// Quit path. Stops askpass, then terminates the backend process while the
@@ -283,7 +298,7 @@ public final class MountEngine {
         currentBackend()?.waitUntilExit()
     }
 
-    // MARK: - Private
+    // MARK: - Helpers
 
     /// The pid of the process still owning a recorded mount, if any.
     ///
@@ -291,7 +306,7 @@ public final class MountEngine {
     /// its supervisor plus the mount table are the evidence. Returning the
     /// supervisor for a live native mount lets the app wait for the previous
     /// instance instead of treating the mount as stale and unmounting it.
-    private static func liveOwner(of state: RunState) -> Int32? {
+    static func liveOwner(of state: RunState) -> Int32? {
         if let pid = state.sshfsPID {
             return CleanupService.isProcessRunning(pid) ? pid : nil
         }
@@ -299,6 +314,14 @@ public final class MountEngine {
               CleanupService.isProcessRunning(supervisor),
               MountTable.isMounted(state.mountPoint)
         else { return nil }
+        // A native mount's supervisor is this very process: the state was left
+        // by our own failed unmount (NetFS can refuse `umount` for ~90 s), not
+        // by another live instance. Treat it as stale so `mount()` reaches the
+        // mount-point probe and the app's stale-mount recovery instead of
+        // reporting `alreadyMounted` and dead-ending reconnect until relaunch.
+        if state.protocolKind.isNative, supervisor == getpid() {
+            return nil
+        }
         return supervisor
     }
 

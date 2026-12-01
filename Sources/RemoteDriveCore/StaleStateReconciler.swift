@@ -156,6 +156,8 @@ public enum StaleStateReconciler {
                 entry.mountPoint,
                 seconds: unmountRetrySeconds(
                     forFileSystemType: entry.fileSystemType,
+                    mountedFrom: entry.mountedFrom,
+                    hasSSHFSOwner: owner != nil,
                     requested: retrySeconds
                 )
             ) {
@@ -254,8 +256,15 @@ public enum StaleStateReconciler {
             volname: (target as NSString).lastPathComponent
         )
 
+        // A native run state means the mount can still be inside NetFS's
+        // ~90-second window where `umount` is refused; give the retry the same
+        // budget `reconcile` uses, or the targeted recovery gives up while the
+        // mount is still coming up.
+        let budget = matched.reduce(retrySeconds) { current, state in
+            max(current, unmountRetrySeconds(for: state, requested: retrySeconds))
+        }
         let cleared = !MountTable.isMounted(mountPoint)
-            || unmountWithRetries(mountPoint, seconds: retrySeconds)
+            || unmountWithRetries(mountPoint, seconds: budget)
         if cleared {
             for state in matched {
                 RunStateStore.remove(name: state.name)
@@ -322,12 +331,19 @@ public enum StaleStateReconciler {
     }
 
     /// Same budget for an orphan mount, which has no state file to name its
-    /// protocol; the kernel's filesystem type identifies NetFS mounts.
+    /// protocol. NetFS WebDAV reports fstype `webdav`, but NetFS FTP reports
+    /// `nfs` — the same type FUSE-T's sshfs sub-mounts use (see
+    /// `docs/phase-4-spike.md` §4.2). So the mount source discriminates FTP:
+    /// it is mounted from an `ftp://` URL, and it is only treated as native
+    /// when no sshfs owner claims it.
     static func unmountRetrySeconds(
         forFileSystemType fileSystemType: String,
+        mountedFrom: String,
+        hasSSHFSOwner: Bool,
         requested: TimeInterval
     ) -> TimeInterval {
-        let isNative = fileSystemType == "webdav" || fileSystemType == "ftp"
+        let isNative = fileSystemType == "webdav"
+            || (!hasSSHFSOwner && mountedFrom.hasPrefix("ftp://"))
         return isNative ? max(requested, nativeUnmountRetrySeconds) : requested
     }
 

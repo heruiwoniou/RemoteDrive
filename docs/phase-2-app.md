@@ -66,7 +66,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Clean up stale mounts/state after a crash and restart | Implemented (`StaleStateReconciler`, same code path as CLI `cleanup` and `remotedrive-unmount`); when a connection encounters a stale mount it automatically performs targeted cleanup and reconnects; if `umount` is refused it falls back to DiskArbitration (see §5.12) |
 | Quitting while a mount is in progress (e.g. the password sheet has not been filled in) | Implemented: cancels and cleans up, quits in about 100 ms |
 | Immediate restart after quit | Implemented: old connections are cleaned up, and the new instance's mounts are protected and retried automatically |
-| Unit tests (swift-testing) | Implemented, 214 tests (`swift test`) |
+| Unit tests (swift-testing) | Implemented, 216 tests (`swift test`) |
 | Login item (SMAppService) | Implemented: the "登录时启动" ("Launch at login") switch on the "通用" ("General") page of preferences, `register`/`unregister`, status copy, and `requiresApproval` guidance (see §5.9) |
 | Preferences window | Implemented: standalone "RemoteDrive 设置" ("RemoteDrive Settings") window (menu "设置…" ("Settings…") / ⌘, plus the gear button in the main window), with three tabs: "通用" (General, login item and open main window at launch), "新建连接" (New Connection, default remote path, read-only, auto-connect, reconnect on disconnect, keep-alive interval), and "高级" (Advanced, open logs/run state directories, restore defaults). Values are written to `UserDefaults` immediately (`pref.*`), and the new-connection editor pre-fills from them (see §5.13) |
 | Launch behavior | Implemented: when `pref.openMainWindowOnLaunch` is off, launch leaves only the menu-bar icon; launching the app again via `open`/Finder calls `applicationShouldHandleReopen` to open the main window |
@@ -98,7 +98,7 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 25/25 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or WebDAV/CLI log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected with a WebDAV/NetFS error (the script dismisses the `webdav_cert_ui` helper it started) |
 | FTP integration (phase 4) | `Scripts/vm-phase4-ftp-test.sh` passes 17/17 checks against a local pyftpdlib server: the mount is always read-only and `nobrowse`, listing/reading work, writes are rejected, neither `ps` nor the FTP log contains the credential, and unmount leaves no `ftpfs_agent` |
 | Quit regression (multi-protocol branch) | `Scripts/vm-quit-test.sh 3` passes 3/3 rounds with the two SSH autoConnect connections (one read-only): the app exits in 0.46–2.37 s, the helper removes both sub-mounts, leaves an empty run directory and detaches the volume, and no sshfs/helper/`--dontbrowse` strays remain |
-| Unit tests | `swift test` passes all 214 tests (available after accepting the Xcode 27.2 license) |
+| Unit tests | `swift test` passes all 216 tests (available after accepting the Xcode 27.2 license) |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
@@ -432,7 +432,8 @@ Fixes and related changes:
    can take a dozen seconds, and previously the window would stay at "正在检查环境…" (checking the
    environment…) the whole time.
 6. When a connection fails with `staleMount`, clean only that mount point
-   (`StaleStateReconciler.clearLeftoverMount`, 20-second retry window), and reconnect once after
+   (`StaleStateReconciler.clearLeftoverMount`, 20-second retry window for SSH and the native
+   120-second NetFS budget when a matching run state names WebDAV/FTP), and reconnect once after
    success; if it still fails, show the specific `umount`/DiskArbitration reason in the status and
    suggest `sudo umount -f <挂载点>`.
 
@@ -1049,21 +1050,38 @@ from under the app that had just connected it.
 **Solution**: `MountBackend.unmount()` now returns `Bool`. Both native backends return
 `forceUnmountAndWait`'s result, the SSH backend returns whether its mount point is still absent
 after `stopComponents()`, and `MountEngine.unmount()` only removes the run state and mount point when
-that result is true. Before the orphan sweep, `StaleStateReconciler.protectedMountPaths` re-reads the
+that result is true. A second `unmount()` on the same engine — which has no backend left after the
+first failure — keeps the state while the mount is still in `MountTable`; "no backend" is not proof
+of success. Before the orphan sweep, `StaleStateReconciler.protectedMountPaths` re-reads the
 run-state directory and treats a state as known when its supervisor is live, or when its mount is in
 `MountTable` with a live owner; a `.webdav`/`.ftp` state written after the entry snapshot therefore
 survives. The entry snapshot still drives the per-state teardown loop, so a forced quit is unchanged.
 
+**In-session native reconnect**: a native state retained after a failed unmount names the app itself
+as `supervisorPID`. `MountEngine.liveOwner` used to report that as a live owner, so connect threw
+`alreadyMounted` and `AppModel.retryAfterStaleMountGone` waited for a pid that can never exit — the
+connection showed "already running" until relaunch. A native state whose supervisor is the current
+process is now treated as stale; the mount flow reaches `MountPointProbe` (`.blocked` →
+`staleMount`), and `clearLeftoverMount` retries with the native 120-second budget when the matched
+state names WebDAV/FTP. SSH liveness still comes only from the sshfs process.
+
 Tests: `MountBackendRoutingTests.aFailedUnmountKeepsTheRunStateAndMountPoint` (a fake backend returns
-false, the state file and mount point remain, then a true result removes both) and
+false, the state file and mount point remain, then a fresh mount with a backend returning true
+removes both), `noBackendWithTheMountStillPresentKeepsTheRunState` (no backend plus a still-mounted
+path keeps the state; no backend plus an absent mount clears it) and
+`aNativeStateOwnedByThisProcessIsNotLive` (a WebDAV/FTP state supervised by this process is stale,
+while another live controller is still an owner and SSH keeps using its sshfs pid).
 `StaleStateReconcilerTests.aNativeStateCreatedAfterTheEntrySnapshotSurvivesTheSweep` (a fresh
 `.webdav` state with a live supervisor appears after the entry snapshot and is in the protected set).
 
 **Native unmount budget**: `NetFSMountURLAsync`'s completion can lag the usable mount by ~90 seconds, and
 until it arrives the kernel refuses `umount -f` with EBUSY. A quit right after a native mount appears
 therefore could not clear the sub-mount with the short SSH/FUSE-T retry window. `reconcile` now uses
-`StaleStateReconciler.nativeUnmountRetrySeconds` (120 s) for `.webdav`/`.ftp` states, and for orphan
-mounts whose kernel file-system type is `webdav`/`ftp`; SSH-family mounts keep the requested budget.
+`StaleStateReconciler.nativeUnmountRetrySeconds` (120 s) for `.webdav`/`.ftp` states. For an orphan
+mount there is no state file to name the protocol: a `webdav` fstype identifies WebDAV, while NetFS
+FTP reports `nfs` (the same fstype as a FUSE-T sshfs sub-mount, `docs/phase-4-spike.md` §4.2), so FTP
+is identified by its `ftp://` mount source and the absence of an sshfs owner. SSH-family mounts keep
+the requested budget.
 `DiskArbitrationUnmount` also keeps its callback context alive with `passRetained`/`takeRetainedValue`:
 the DiskArbitration callback can fire after the 8-second caller timeout and the worker's reference is
 gone, which crashed the helper with EXC_BAD_ACCESS (`remotedrive-unmount-2026-12-01-035059.ips`).

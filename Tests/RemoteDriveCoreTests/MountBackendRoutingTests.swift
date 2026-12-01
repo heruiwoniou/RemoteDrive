@@ -151,11 +151,97 @@ struct MountBackendRoutingTests {
             #expect(try RunStateStore.load(name: name) != nil)
             #expect(FileManager.default.fileExists(atPath: state.mountPoint))
 
-            fake.unmountResult = true
-            engine.unmount()
+            // The failed attempt left this engine without a backend. Retry
+            // through a fresh mount and a backend that really reports success,
+            // so the removal half exercises `backend.unmount()`, not the
+            // "nothing was mounted" shortcut that caused the regression.
+            let second = FakeBackend()
+            let retryEngine = makeEngine(connection: sftpConnection(), fake: second)
+            _ = try retryEngine.mount(trustNewHostKey: false, ensureVolume: false)
+            try FileManager.default.createDirectory(
+                atPath: state.mountPoint,
+                withIntermediateDirectories: true
+            )
+            retryEngine.unmount()
+            #expect(second.didUnmount)
             #expect(try RunStateStore.load(name: name) == nil)
             #expect(!FileManager.default.fileExists(atPath: state.mountPoint))
         }
+    }
+
+    /// After a failed unmount the engine has no backend left, and the mount
+    /// may still be in the mount table (NetFS refuses `umount` for up to
+    /// ~90 s). A second `unmount()` must not treat "no backend" as success and
+    /// erase the state that the next attempt needs. `"/"` stands in for the
+    /// still-present mount, since the test cannot mount a real filesystem.
+    @Test func noBackendWithTheMountStillPresentKeepsTheRunState() {
+        #expect(
+            MountEngine.shouldClearAfterUnmount(
+                backendResult: nil,
+                mountPoint: "/"
+            ) == false
+        )
+        let absent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remotedrive-not-mounted-\(UUID().uuidString)")
+            .path
+        #expect(
+            MountEngine.shouldClearAfterUnmount(
+                backendResult: nil,
+                mountPoint: absent
+            )
+        )
+        #expect(
+            MountEngine.shouldClearAfterUnmount(
+                backendResult: false,
+                mountPoint: absent
+            ) == false
+        )
+        #expect(
+            MountEngine.shouldClearAfterUnmount(
+                backendResult: true,
+                mountPoint: "/"
+            )
+        )
+    }
+
+    /// A native mount has no process of its own; its supervisor pid is the
+    /// evidence. When that supervisor is this very process, the state is the
+    /// leftover of a failed unmount, not a mount owned by another instance:
+    /// reporting it as `alreadyMounted` dead-ends reconnect until relaunch.
+    /// `"/"` is always mounted, so liveness without the self check is true.
+    @Test func aNativeStateOwnedByThisProcessIsNotLive() {
+        func state(
+            _ kind: ConnectionProtocol,
+            sshfsPID: Int32? = nil,
+            supervisorPID: Int32?
+        ) -> RunState {
+            RunState(
+                name: "owner-\(kind.rawValue)",
+                host: "example.com",
+                port: 443,
+                username: "me",
+                remotePath: "/",
+                mountPoint: "/",
+                socketPath: nil,
+                sshfsPID: sshfsPID,
+                supervisorPID: supervisorPID,
+                protocolKind: kind
+            )
+        }
+
+        #expect(MountEngine.liveOwner(of: state(.webdav, supervisorPID: getpid())) == nil)
+        #expect(MountEngine.liveOwner(of: state(.ftp, supervisorPID: getpid())) == nil)
+
+        // Another live process is a real owner while the mount is present.
+        let other = getppid()
+        #expect(MountEngine.liveOwner(of: state(.webdav, supervisorPID: other)) == other)
+
+        // SSH liveness still comes from its sshfs process, unchanged.
+        #expect(
+            MountEngine.liveOwner(
+                of: state(.ssh, sshfsPID: getpid(), supervisorPID: getpid())
+            ) == getpid()
+        )
     }
 
     @Test func ftpRoutesToTheFTPBackend() throws {

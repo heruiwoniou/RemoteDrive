@@ -9,7 +9,7 @@ The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / 
 
 ```bash
 swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
-swift test                      # swift-testing unit tests (currently 214)
+swift test                      # swift-testing unit tests (currently 216)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
@@ -128,7 +128,15 @@ changes with real input.
 - Native NetFS mounts get a 120-second unmount retry budget (`StaleStateReconciler.nativeUnmountRetrySeconds`)
   instead of the short SSH/FUSE-T budget: until the async `NetFSMountURLAsync` request completes (~90 seconds after
   the mount appears) the kernel refuses `umount -f` with EBUSY, so a quit right after a native mount must keep
-  retrying or it leaves the sub-mount and volume behind.
+  retrying or it leaves the sub-mount and volume behind. For an orphan mount, WebDAV is identified by the `webdav`
+  fstype; NetFS FTP reports `nfs` (the same as FUSE-T sshfs sub-mounts), so FTP is identified by an `ftp://` mount
+  source with no sshfs owner. Never match `nfs` alone (`docs/phase-4-spike.md` §4.2).
+- `MountEngine.unmount()` may remove the run state and mount point only on a confirmed unmount. When there is no
+  backend — which is exactly the state left by a failed unmount — keep them while the mount point is still in
+  `MountTable`; "no backend" must not be treated as success.
+- A native run state whose `supervisorPID` is the current process is a leftover from this process's failed
+  unmount, not another instance. `MountEngine.liveOwner` treats it as stale so reconnect reaches the stale-mount
+  recovery (`MountPointProbe` → `staleMount` → `clearLeftoverMount`); SSH liveness still comes from `sshfsPID`.
 - Uninterruptible kernel calls cannot be time-limited from inside the process, so `remotedrive-unmount` has a
   180-second watchdog: on timeout it logs and calls `_exit(1)`, leaving no zombie helper.
 

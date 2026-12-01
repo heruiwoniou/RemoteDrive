@@ -93,18 +93,37 @@ struct StaleStateReconcilerTests {
         #expect(
             StaleStateReconciler.unmountRetrySeconds(
                 forFileSystemType: "webdav",
+                mountedFrom: "http://127.0.0.1:8080/",
+                hasSSHFSOwner: false,
                 requested: 20
             ) == StaleStateReconciler.nativeUnmountRetrySeconds
         )
-        #expect(
-            StaleStateReconciler.unmountRetrySeconds(
-                forFileSystemType: "ftp",
-                requested: 20
-            ) == StaleStateReconciler.nativeUnmountRetrySeconds
-        )
+        // NetFS FTP reports fstype `nfs` (the same type as a FUSE-T sshfs
+        // sub-mount), so the `ftp://` mount source with no sshfs owner is the
+        // discriminator — not a literal "ftp" fstype, which macOS never emits.
         #expect(
             StaleStateReconciler.unmountRetrySeconds(
                 forFileSystemType: "nfs",
+                mountedFrom: "ftp://127.0.0.1:2121/",
+                hasSSHFSOwner: false,
+                requested: 20
+            ) == StaleStateReconciler.nativeUnmountRetrySeconds
+        )
+        // FUSE-T's sshfs sub-mount is also nfs and must keep the short budget.
+        #expect(
+            StaleStateReconciler.unmountRetrySeconds(
+                forFileSystemType: "nfs",
+                mountedFrom: "fuse-t:/budget",
+                hasSSHFSOwner: false,
+                requested: 20
+            ) == 20
+        )
+        // An sshfs owner means it is not an orphan native mount.
+        #expect(
+            StaleStateReconciler.unmountRetrySeconds(
+                forFileSystemType: "nfs",
+                mountedFrom: "ftp://127.0.0.1:2121/",
+                hasSSHFSOwner: true,
                 requested: 20
             ) == 20
         )
