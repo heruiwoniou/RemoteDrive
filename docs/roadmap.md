@@ -189,68 +189,119 @@ Scripts/
 
 ---
 
-## Phase 4 — Packaging and Distribution
+## Phase 4 — Multi-Protocol Support (WebDAV, FTP, SFTP)
 
-**Goal**: An installer suitable for public release.
+**Goal**: A connection is no longer tied to SSH. The same app mounts WebDAV and FTP
+servers and offers SFTP as a first-class protocol, while keeping the Finder
+presentation unchanged: one `RemoteDrive` volume and one subdirectory per
+connection.
 
-**In progress** (0.3.0-alpha developer preview): universal arm64/x86_64 build, `VERSION`-driven
-versioning, `Scripts/build-dmg.sh` (now including the uninstaller), a tag-triggered GitHub release
-workflow, MIT license, third-party notices, bilingual user-facing docs, a privacy policy, a
-Developer ID signing/notarization script, a VM upgrade-preservation test, a label-driven changelog,
-a release script that verifies the published DMG and an in-app update check (see `docs/release.md`).
+**Design direction**:
+
+- `Connection` gains a `protocol` field (`ssh`, `sftp`, `webdav`, `ftp`). Existing
+  `connections.json` files decode as `ssh`, so no migration is needed.
+- `MountEngine` becomes a router over per-protocol backends:
+  - **SSH** — the existing sshfs + ControlMaster path, unchanged;
+  - **SFTP** — the same sshfs transport, because sshfs itself speaks SFTP. The
+    separate type exists so the editor says what the server offers and so servers
+    that only expose the sftp subsystem are covered;
+  - **WebDAV** — macOS's built-in `mount_webdav` (no new dependency), http and
+    https, read-only option, and `-o nobrowse` so only `RemoteDrive` appears in
+    Finder;
+  - **FTP** — macOS's built-in `mount_ftp` first. It mounts read-only; write
+    support or FTPS would need a FUSE-based helper (rclone), which is a separate
+    decision.
+- Credentials: WebDAV and FTP secrets live in the Keychain and must never appear
+  in argv, logs, `connections.json`, or the diagnostics report. `mount_webdav`
+  and `mount_ftp` have undocumented credential routes (interactive prompt vs URL
+  userinfo), so the first task is a spike that pins one down without `ps`
+  exposure before any editor work.
+- Quit and unmount: `RunState` records the backend. On quit the app still only
+  stops its own processes and hands unmounting to `remotedrive-unmount`, which
+  learns native WebDAV/FTP mounts (and rclone, if it is ever added). The
+  sparsebundle, run-state, stale-mount and no-readdir rules stay as they are.
+- Health and reconnect: the sshfs `isRunning` check becomes backend-specific.
+  Native mounts are watched through `MountTable`, WebDAVFS may dismount itself
+  when the server stops responding, and FTP has no keepalive; each backend needs
+  its own detection, while `ReconnectPolicy` stays shared.
 
 **Tasks**:
 
-- [ ] Developer ID certificate; sign the app/helper/bundled binaries individually; Hardened Runtime.
-      **Deferred (decision, 2026-11-30)**: there is no Developer ID Application certificate (it needs
-      an Apple Developer Program membership), and the 0.x preview stays ad-hoc signed. The scripts
-      below are ready for whenever it is picked up.
-- [ ] `notarytool` notarization + staple (wired into `Scripts/sign-and-notarize.sh`; deferred with
-      the certificate).
-- DMG or PKG:
-  - [x] DMG with an `/Applications` shortcut, universal binary, SHA-256 checksum, uninstaller;
-  - [ ] Option A: RemoteDrive.pkg bundles the FUSE-T/sshfs pkg and installs it in postinstall.
-        **Not planned (decision, 2026-11-30)**: dependencies stay user-installed; the guided install
-        is the only supported path.
-  - [x] Option B: in-app guided download and install (phase-2 §5.23).
-- [x] App icon: `swift Scripts/make-icon.swift` draws the menu-bar symbol's drive-and-link shape
-      as `Resources/AppIcon.icns`; `Scripts/build-app.sh` ships it and `CFBundleIconFile` points at it.
-- [x] FUSE-T license compliance — **resolved by policy (2026-11-30)**: the app never bundles or
-      redistributes FUSE-T or sshfs, so neither FUSE-T's commercial-redistribution term nor sshfs's
-      GPL-2 applies to our DMG; the guided install opens the official upstream packages and verifies
-      their signature and SHA-256, and `THIRD_PARTY_NOTICES.md` states the position for both
-      components. The users remain responsible for their own FUSE-T licence (free for personal use).
-      Revisit if RemoteDrive itself is ever commercially distributed.
-- [x] Update check: "检查更新…" ("Check for Updates…") in the menu and Settings, with an optional
-      daily GitHub Releases request; the alert opens the release page. In-place installation
-      (Sparkle 2) waits for Developer ID signing.
-- [x] Uninstaller: `Scripts/uninstall.sh` quits the app, unmounts and detaches, removes the Login
-      Item, logs and runtime state; `--purge` also deletes the connections, secrets, Keychain items
-      and sparsebundle.
-- [x] Privacy statement: `PRIVACY.md` / `PRIVACY.zh-CN.md` (no remote data collected; diagnostic
-      logs stay local).
-- [ ] Clean-VM test matrix: macOS 14/15/26, arm64 + Intel.
-      **Reduced (decision, 2026-11-30)**: verified on the development Mac (macOS 26.7, arm64); other
-      macOS releases and Intel hardware are covered by user feedback, while CI proves that the Intel
-      slice builds.
-- [x] Upgrade test: `Scripts/vm-upgrade-test.sh` checks that connections, secrets and autoConnect
-      mounts survive a bundle swap; run it for every release.
-- [x] Release tooling: `type/*` PR labels drive `Scripts/changelog.sh`; `Scripts/release.sh` runs the
-      checks, commits the changelog, tags, waits for the workflow and verifies the DMG; the preview
-      preamble is added by `Scripts/release-notes.sh`.
+- [ ] Protocol field in `Connection`, the connection editor and validation; the
+      store round-trips old files unchanged.
+- [ ] Backend abstraction in `MountEngine`/`RunState`; routing tests; diagnostics
+      name the protocol and the correct log.
+- [ ] SFTP as an explicit protocol over the existing sshfs transport; verify
+      password, key and agent auth, and a server that only exposes the sftp
+      subsystem.
+- [ ] WebDAV backend: `mount_webdav` launch, https certificates through the
+      system trust store, read-only mounts, `nobrowse`, unmount/reconnect, and a
+      VM test against a local WebDAV server (read, write, quit cleanup).
+- [ ] FTP backend: `mount_ftp` launch (read-only), a plaintext warning in the
+      editor, passive-mode defaults, and a VM test against a local FTP server.
+- [ ] Cross-protocol acceptance: status, reconnect and wake recovery, Copy
+      Diagnostics without secrets, and localization of the new editor fields and
+      errors.
 
-**Acceptance criteria** (as of the 2026-11-30 decisions):
+**Acceptance criteria**:
 
-- Clean macOS: double-click install → allow the ad-hoc build under Privacy & Security → admin
-  authorization for FUSE-T and sshfs → first-launch wizard → successful mount.
-- Ad-hoc preview: the DMG's `First Launch.txt` and the release preamble explain the gatekeeper
-  prompt; no notarization is claimed. A notarized build is an acceptance criterion only if the
-  Developer ID step is resumed.
-- After uninstall there are no leftover LaunchAgent/Login Item/mounts.
-- No component is redistributed: FUSE-T and sshfs are installed by the user from upstream
-  (`THIRD_PARTY_NOTICES.md`).
+- A user can add, edit and connect SSH, SFTP, WebDAV and FTP connections from the
+  same editor; existing SSH connections keep working without changes.
+- Each protocol mounts at `/Volumes/RemoteDrive/<name>`, is browsable, and
+  supports writes where the protocol does (not for read-only FTP, and not for
+  read-only connections).
+- Finder still lists only `RemoteDrive`; `nobrowse` is verified for the native
+  mounts.
+- Quit leaves no sub-mounts or helper processes; relaunch auto-connects as today.
+- No credential ever appears in argv, logs, JSON or the diagnostics report; FTP
+  connections warn that the protocol is unencrypted.
+- WebDAV and FTP have VM integration tests against local servers, including a
+  server that is down during connect and during use.
 
-**Estimate**: 1 week + time waiting for licenses/certificates.
+**Risks / open points**:
+
+- `mount_webdav` and `mount_ftp` are legacy filesystems. Their credential options
+  are undocumented and FTP is read-only, so the spike must prove mount, browse,
+  `nobrowse` and unmount on the VM before the editor is wired.
+- Write support and FTPS for FTP would require rclone (MIT) as a guided-install
+  dependency; decide only if read-only FTP proves insufficient.
+- WebDAV lock/redirect semantics and FTP's lack of file locking can surprise
+  users; the editor must not promise more than the mount can do.
+
+**Estimate**: 3–4 weeks (spike, backends, UI, VM tests).
+
+**Dependencies**: none new for WebDAV/FTP/SFTP; the built-in filesystems ship with
+macOS 13+.
+
+---
+
+## Release and Distribution (0.3.0 preview)
+
+Packaging is no longer a numbered phase. The release process is documented in
+[release.md](release.md), and the preview artifacts are tracked there.
+
+Delivered: a universal arm64/x86_64 DMG with an `/Applications` shortcut,
+SHA-256 checksum, uninstaller and bilingual First Launch note; `VERSION`-driven
+versioning; a tag-triggered GitHub release workflow; the MIT license,
+third-party notices, bilingual user docs and a privacy policy; an
+upgrade-preservation test; a label-driven changelog; `Scripts/release.sh`
+verifying the published DMG; and an in-app update check that opens the release
+page.
+
+Decisions of 2026-11-30:
+
+- **Developer ID signing and notarization: deferred.** There is no Apple
+  Developer Program certificate; the 0.x preview stays ad-hoc signed and macOS
+  asks the user to allow the download. `Scripts/sign-and-notarize.sh` and the
+  notarization steps stay ready for whenever the step is resumed.
+- **Bundling FUSE-T/sshfs: not planned.** The guided install opens the official
+  upstream packages, so FUSE-T's commercial-redistribution term and sshfs's
+  GPL-2 do not apply to this DMG; dependencies stay user-installed.
+- **Clean-VM matrix: reduced.** Verified on the development Mac (macOS 26.7,
+  arm64); other macOS releases and Intel hardware are covered by user feedback,
+  while CI proves the Intel slice builds.
+- **In-place updates (Sparkle): deferred** with Developer ID signing; the update
+  check keeps opening the release page.
 
 ---
 
@@ -259,7 +310,7 @@ a release script that verifies the published DMG and an in-app update check (see
 **Directions**:
 
 1. **FSKit native filesystem**
-   - A single `RemoteDrive` volume whose root dynamically aggregates multiple SSH connections;
+   - A single `RemoteDrive` volume whose root dynamically aggregates every connection (SSH, WebDAV, FTP);
    - No dependency on FUSE-T/sparsebundle;
    - Requires a filesystem extension and the FSKit API; a lot of work, but the best experience.
 2. **Connection sharing**
@@ -276,9 +327,11 @@ a release script that verifies the published DMG and an in-app update check (see
 
 ## Suggested Next Steps
 
-1. Confirm before starting Phase 1:
-   - FUSE-T license/distribution model;
-   - Minimum macOS version;
-   - Whether "non-sandboxed + outside the App Store distribution" is acceptable.
-2. Set up the `RemoteDriveCore` Swift Package + `remotedrivectl`, productizing the Phase 0 scripts.
-3. Run CLI integration tests on the VM; proceed to the SwiftUI App only after they pass.
+1. Run the credential/mount spike for `mount_webdav` and `mount_ftp` on the VM
+   (mount, browse, `nobrowse`, unmount, credential handling) before writing any UI.
+2. Add the protocol field and the backend routing, then land SFTP as the smallest
+   protocol change.
+3. Implement the WebDAV and FTP backends in that order; test each against a local
+   server and repeat the VM launch → quit → relaunch round.
+4. Decide whether read-only FTP is enough; only then consider rclone for write
+   support or FTPS.

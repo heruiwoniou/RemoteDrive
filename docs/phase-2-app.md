@@ -75,7 +75,7 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Localization | Implemented (MVP): English and Simplified Chinese UI selected by the system language; `Resources/{en,zh-Hans}.lproj/Localizable.strings` are copied into `Contents/Resources` by `Scripts/build-app.sh`; menu, main window, setup, sheets, connection editor, preferences, status labels, alerts, and the Finder eject dissenter are translated. Low-level mount-layer error descriptions remain Chinese (see §5.17 and §6) |
 | Cancel an in-progress connection | Implemented: while a row is connecting, its play button becomes "取消连接" ("Cancel Connection") (the menu item also disconnects); the cancel reuses the disconnect path, drops the in-flight engine, and `MountEngine` stops at the next stage boundary (see §5.18) |
 | Mount-point inspection | Implemented: `MountPointProbe` uses a bounded `rmdir(2)` probe instead of `readdir`, so a dead FUSE-T dentry that vanished from `getmntinfo` can no longer block a mount forever; an empty stale directory is removed and recreated (see §5.18) |
-| Packaging and release | Implemented (developer preview): `VERSION` drives `CFBundleShortVersionString`, universal arm64/x86_64 release builds, `Scripts/build-dmg.sh` produces a DMG + SHA-256, the bundle ships a generated `AppIcon.icns` (`swift Scripts/make-icon.swift`), and a `v*` tag triggers `.github/workflows/release.yml` (see `docs/release.md`); Developer ID signing and notarization remain Phase 4 work |
+| Packaging and release | Implemented (developer preview): `VERSION` drives `CFBundleShortVersionString`, universal arm64/x86_64 release builds, `Scripts/build-dmg.sh` produces a DMG + SHA-256, the bundle ships a generated `AppIcon.icns` (`swift Scripts/make-icon.swift`), and a `v*` tag triggers `.github/workflows/release.yml` (see `docs/release.md`); Developer ID signing and notarization are deferred (see `docs/release.md` §6) |
 
 ## 4. Verification Record
 
@@ -785,8 +785,8 @@ such as a rate limit are reported immediately, and every transport error is wrap
 **Why no in-place install**: Sparkle 2 validates that an update has a valid code signature and that its
 designated requirement matches the installed app. Ad-hoc signatures have no Team ID and their
 designated requirement is pinned to the cdhash, which changes on every build, so a preview build cannot
-update itself reliably. The alert therefore opens the GitHub release page; Sparkle stays a Phase 4 item
-for after Developer ID signing (`docs/release.md` §6).
+update itself reliably. The alert therefore opens the GitHub release page; Sparkle stays deferred
+with Developer ID signing (`docs/release.md` §6).
 
 ### 5.22 A SIGTERM while a modal alert is up must still quit
 

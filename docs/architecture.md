@@ -1,6 +1,6 @@
 # RemoteDrive Architecture Design
 
-> Goal: provide a menu-bar app on macOS that mounts all SSH/SFTP remote directories under a single location in Finder called **RemoteDrive**. The Finder sidebar shows only one volume, `RemoteDrive`; all connections appear as subdirectories.
+> Goal: provide a menu-bar app on macOS that mounts all SSH/SFTP remote directories under a single location in Finder called **RemoteDrive**. The Finder sidebar shows only one volume, `RemoteDrive`; all connections appear as subdirectories. WebDAV and FTP support are planned for Phase 4 ([roadmap.md](roadmap.md)).
 
 ## 1. Product Constraints
 
@@ -18,11 +18,12 @@
 |---|---|---|
 | Volume in Finder | APFS sparsebundle, volume name `RemoteDrive` | Regular users can create/mount it; appears automatically in Finder Locations; no root required; validated in Phase 0 |
 | Sub-mount | sshfs + `-o nobrowse` | Sub-mounts do not enter Finder Locations; Finder can still browse them normally |
+| Protocols | SSH today; WebDAV, FTP and a first-class SFTP type in Phase 4 | sshfs already speaks SFTP; macOS ships `mount_webdav` and `mount_ftp` |
 | FUSE backend | FUSE-T 1.2.9 (MVP) | kext-free, relatively simple to install; validated in Phase 0 |
 | Authentication | SSH ControlMaster pre-authentication + sshfs reuse | FUSE-T sshfs hangs on authentication failure/bad paths; ControlMaster can fail cleanly |
 | Runtime privileges | No root | Both sparsebundle and FUSE-T NFS mounts are user-level; only installing FUSE-T requires admin |
 | Sandbox | Off | A sandbox cannot launch `/usr/local/bin/sshfs` or mount volumes |
-| Distribution | Developer ID + notarization, outside the App Store | Non-sandboxed; the App Store does not allow it |
+| Distribution | Ad-hoc signed 0.x preview; Developer ID + notarization deferred (2026-11-30) | Non-sandboxed, so the App Store does not allow it; the preview has no Developer ID certificate (`docs/release.md` §6) |
 | File Provider | Not adopted | Copy model, no POSIX mount, no shell — does not match SFTP semantics |
 | FSKit | Future evolution | User-space file system on macOS 15.4+; can replace FUSE-T + sparsebundle, but a large amount of work |
 
@@ -387,7 +388,7 @@ If the system already has a `RemoteDrive` volume:
 
 ## 6. Security Design
 
-- **Non-sandboxed, Hardened Runtime, Developer ID signed, notarized**; the app, the askpass helper, and any bundled binaries must all be signed.
+- **Ad-hoc signed 0.x preview**; Developer ID signing and notarization are deferred (`docs/release.md` §6). A stable build signs the app, the askpass helper and any bundled binaries individually.
 - **No root at runtime**; only installing FUSE-T/sshfs requires admin.
 - **Keychain** stores passwords/passphrase; never written to JSON/logs.
 - **known_hosts is app-managed**; `StrictHostKeyChecking=yes` by default; host key changes are rejected by default.
@@ -412,7 +413,8 @@ Two MVP options:
 1. **Guided installation**: the app detects what is missing, shows the setup wizard, downloads/opens the official pkg, and the user enters the admin password. Simple to implement, but a mediocre experience.
 2. **Unified installer**: RemoteDrive.pkg bundles the FUSE-T + sshfs pkg, and postinstall invokes `installer`; one admin authorization completes everything. Best experience, but requires handling FUSE-T licensing and nested pkgs.
 
-Recommendation: do 1 for the MVP and 2 in Phase 4.
+Recommendation: do 1 for the MVP; bundling (2) was decided against on 2026-11-30
+(`docs/release.md` §6), because dependencies stay user-installed.
 
 ### 7.2 FUSE-T License
 
@@ -470,7 +472,7 @@ Recommendation: do 1 for the MVP and 2 in Phase 4.
 | Finder Eject fails | User confusion | Disconnect All + DiskArbitration later |
 | stale NFS mount | Access hangs | Avoid SIGKILL on the helper; `umount -f` with a timeout fallback |
 | Password authentication interaction | Launch at login cannot unlock automatically | At login, only auto-connect key-based/already-authorized credentials; password connections can be deferred |
-| Non-sandboxed distribution | Cannot ship on the App Store (MAS) | Developer ID + notarization outside the store (already decided) |
+| Non-sandboxed distribution | Cannot ship on the App Store (MAS) | Ad-hoc signed preview; Developer ID + notarization deferred (`docs/release.md` §6) |
 | Intel support | FUSE-T/dependency compatibility | arm64 first, verify later |
 
 ### Alternative: FSKit

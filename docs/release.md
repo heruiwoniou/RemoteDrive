@@ -158,7 +158,7 @@ it is idempotent, and `--check` verifies the body without changing it.
 - Update the Homebrew cask or download links if they exist.
 - Watch issues for regressions in the first week.
 
-## 6. Stable releases (Phase 4)
+## 6. Stable releases (deferred)
 
 **Deferred (decision, 2026-11-30)**: there is no Developer ID Application
 certificate, which requires an Apple Developer Program membership, and the
