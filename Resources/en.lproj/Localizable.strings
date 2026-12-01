@@ -157,6 +157,8 @@
 "编辑连接" = "Edit Connection";
 "名称" = "Name";
 "例如 server-a" = "e.g. server-a";
+"协议" = "Protocol";
+"SFTP" = "SFTP";
 "连接方式" = "Connection Method";
 "手动填写" = "Enter manually";
 "使用 ~/.ssh/config" = "Use ~/.ssh/config";

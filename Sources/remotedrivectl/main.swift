@@ -158,10 +158,11 @@ struct CLI {
                   管理 RemoteDrive sparsebundle。
 
               mount --name N --host H --user U --path P
-                    [--port P] [--key PATH] [--trust-host-key]
+                    [--port P] [--key PATH] [--protocol ssh|sftp] [--trust-host-key]
                     [--read-only] [--no-reconnect] [--askpass-from-env VAR]
                   建立 ControlMaster、预检远端路径并挂载 sshfs。
                   默认使用 SSH agent；--key 指定私钥。
+                  --protocol 选择协议：ssh（默认）或 sftp。
 
               mount --name N --ssh-config ALIAS --path P [options]
                   用 ~/.ssh/config 里的主机别名连接：主机、端口、用户、密钥、
@@ -526,7 +527,7 @@ struct CLI {
             args,
             valueOptions: [
                 "name", "host", "port", "user", "path", "key", "ssh-config",
-                "timeout", "server-alive-interval", "askpass-from-env"
+                "protocol", "timeout", "server-alive-interval", "askpass-from-env"
             ],
             flagOptions: ["trust-host-key", "read-only", "no-reconnect"]
         )
@@ -537,6 +538,12 @@ struct CLI {
         let reconnect = !parsed.flags.contains("no-reconnect")
         let timeout = Double(parsed.value("timeout") ?? "10") ?? 10
         let serverAliveInterval = Int(parsed.value("server-alive-interval") ?? "15") ?? 15
+        let protocolName = parsed.value("protocol") ?? "ssh"
+        guard let protocolKind = ConnectionProtocol(rawValue: protocolName),
+              protocolKind == .ssh || protocolKind == .sftp else {
+            emitError("--protocol 只支持 ssh 或 sftp")
+            return 2
+        }
 
         let connection: Connection
         if let alias = parsed.value("ssh-config"), !alias.isEmpty {
@@ -553,6 +560,7 @@ struct CLI {
                 username: resolved?.user ?? NSUserName(),
                 remotePath: remotePath,
                 auth: .sshConfig,
+                protocolKind: protocolKind,
                 readOnly: readOnly,
                 reconnect: reconnect,
                 serverAliveInterval: serverAliveInterval
@@ -574,6 +582,7 @@ struct CLI {
                 username: username,
                 remotePath: remotePath,
                 auth: auth,
+                protocolKind: protocolKind,
                 readOnly: readOnly,
                 reconnect: reconnect,
                 serverAliveInterval: serverAliveInterval

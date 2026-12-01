@@ -355,6 +355,7 @@ struct ConnectionEditor: View {
     let isNew: Bool
 
     @State private var name = ""
+    @State private var protocolKind: ConnectionProtocol = .ssh
     @State private var useSSHConfig = false
     @State private var sshAlias = ""
     @State private var sshConfigHosts: [String] = []
@@ -380,6 +381,11 @@ struct ConnectionEditor: View {
 
             Form {
                 TextField("名称", text: $name, prompt: Text("例如 server-a"))
+
+                Picker("协议", selection: $protocolKind) {
+                    Text("SSH").tag(ConnectionProtocol.ssh)
+                    Text("SFTP").tag(ConnectionProtocol.sftp)
+                }
 
                 Picker("连接方式", selection: $useSSHConfig) {
                     Text("手动填写").tag(false)
@@ -490,6 +496,7 @@ struct ConnectionEditor: View {
 
     private func load() {
         name = connection.name
+        protocolKind = connection.protocolKind
         useSSHConfig = connection.configAlias != nil
         sshAlias = connection.sshConfigAlias ?? ""
         host = connection.host
@@ -552,6 +559,7 @@ struct ConnectionEditor: View {
 
         var updated = connection
         updated.name = trimmedName
+        updated.protocolKind = protocolKind
         updated.remotePath = remotePath
         updated.readOnly = readOnly
         updated.autoConnect = autoConnect
