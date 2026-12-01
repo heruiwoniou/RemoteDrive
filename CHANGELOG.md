@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.1] - 2026-12-02
+
+### Added
+
+- Mount WebDAV and FTP servers and make SFTP a first-class protocol ([#23](https://github.com/heruiwoniou/RemoteDrive/pull/23))
+
+### Fixed
+
+- Refuse untrusted WebDAV certificates and keep native unmounts inside the helper's watchdog ([#28](https://github.com/heruiwoniou/RemoteDrive/pull/28))
+
 ## [0.3.0-alpha.8] - 2026-11-30
 
 ### Added
