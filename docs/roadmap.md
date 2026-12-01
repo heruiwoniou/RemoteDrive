@@ -113,7 +113,7 @@ Scripts/
 - [x] `StaleStateReconciler` cleans up leftover mounts and state after a crash
 - [x] Automatic leftover-mount cleanup: when a connection hits `staleMount`, clean up that mount point
   precisely and then reconnect; fall back to DiskArbitration when `umount` is refused (phase-2 §5.12)
-- [x] XCTest / swift-testing (`swift test`, 173 tests)
+- [x] XCTest / swift-testing (`swift test`, 203 tests)
 - [x] Login item (`SMAppService`, the toggle on the preferences 「通用」 (General) page)
 - [x] `~/.ssh/config` host-alias connections (GUI editor + `remotedrivectl --ssh-config` / `ssh-hosts`)
 - [x] Preferences window (General / New Connection / Advanced pages, including opening the main window at launch)
@@ -205,11 +205,13 @@ connection.
   - **SFTP** — the same sshfs transport, because sshfs itself speaks SFTP. The
     separate type exists so the editor says what the server offers and so servers
     that only expose the sftp subsystem are covered;
-  - **WebDAV** — macOS's built-in `mount_webdav` (no new dependency), http and
-    https, read-only option, and `-o nobrowse` so only `RemoteDrive` appears in
-    Finder;
-  - **FTP** — macOS's built-in `mount_ftp` first. It mounts read-only; write
-    support or FTPS would need a FUSE-based helper (rclone), which is a separate
+  - **WebDAV** — macOS's built-in NetFS stack (`NetFSMountURLAsync`, no new
+    dependency), http and https, read-only option, and `nobrowse` so only
+    `RemoteDrive` appears in Finder. `mount_webdav` cannot take in-memory
+    credentials (the spike disqualified it; see phase-4-spike.md);
+  - **FTP** — also the built-in NetFS stack, read-only. `mount_ftp` leaks the
+    credential in `ftpfs_agent`'s argv and is disqualified; write support or
+    FTPS would need a FUSE-based helper (rclone), which is a separate
     decision.
 - Credentials: WebDAV and FTP secrets live in the Keychain and must never appear
   in argv, logs, `connections.json`, or the diagnostics report. `mount_webdav`
@@ -227,19 +229,19 @@ connection.
 
 **Tasks**:
 
-- [ ] Protocol field in `Connection`, the connection editor and validation; the
+- [x] Protocol field in `Connection`, the connection editor and validation; the
       store round-trips old files unchanged.
-- [ ] Backend abstraction in `MountEngine`/`RunState`; routing tests; diagnostics
+- [x] Backend abstraction in `MountEngine`/`RunState`; routing tests; diagnostics
       name the protocol and the correct log.
-- [ ] SFTP as an explicit protocol over the existing sshfs transport; verify
+- [x] SFTP as an explicit protocol over the existing sshfs transport; verify
       password, key and agent auth, and a server that only exposes the sftp
       subsystem.
-- [ ] WebDAV backend: `mount_webdav` launch, https certificates through the
+- [x] WebDAV backend: NetFS launch, https certificates through the
       system trust store, read-only mounts, `nobrowse`, unmount/reconnect, and a
       VM test against a local WebDAV server (read, write, quit cleanup).
-- [ ] FTP backend: `mount_ftp` launch (read-only), a plaintext warning in the
+- [x] FTP backend: NetFS launch (read-only), a plaintext warning in the
       editor, passive-mode defaults, and a VM test against a local FTP server.
-- [ ] Cross-protocol acceptance: status, reconnect and wake recovery, Copy
+- [x] Cross-protocol acceptance: status, reconnect and wake recovery, Copy
       Diagnostics without secrets, and localization of the new editor fields and
       errors.
 
@@ -268,7 +270,10 @@ connection.
 - WebDAV lock/redirect semantics and FTP's lack of file locking can surprise
   users; the editor must not promise more than the mount can do.
 
-**Estimate**: 3–4 weeks (spike, backends, UI, VM tests).
+**Estimate**: 3–4 weeks (spike, backends, UI, VM tests). **Status**: completed; the spike
+([phase-4-spike.md](phase-4-spike.md)) settled the NetFS credential route and the async
+cancel/poll behavior, so the estimate held. The design direction's `mount_webdav`/`mount_ftp`
+wording was superseded by `NetFSMountURLAsync` (see phase-2 §5.25, §5.26).
 
 **Dependencies**: none new for WebDAV/FTP/SFTP; the built-in filesystems ship with
 macOS 13+.
@@ -327,11 +332,7 @@ Decisions of 2026-11-30:
 
 ## Suggested Next Steps
 
-1. Run the credential/mount spike for `mount_webdav` and `mount_ftp` on the VM
-   (mount, browse, `nobrowse`, unmount, credential handling) before writing any UI.
-2. Add the protocol field and the backend routing, then land SFTP as the smallest
-   protocol change.
-3. Implement the WebDAV and FTP backends in that order; test each against a local
-   server and repeat the VM launch → quit → relaunch round.
-4. Decide whether read-only FTP is enough; only then consider rclone for write
-   support or FTPS.
+Phase 4 is complete, so the next work is either a Phase 5 direction above (FSKit, a shared
+ControlMaster, transfer progress) or the deferred release steps (Developer ID signing,
+Sparkle). For any multi-protocol change, repeat the per-protocol VM round in
+[maintenance.md](maintenance.md) §2 and keep the native and SSH lifecycle wording separate.

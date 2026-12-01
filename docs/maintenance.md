@@ -9,7 +9,7 @@ The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / 
 
 ```bash
 swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
-swift test                      # swift-testing unit tests (currently 173)
+swift test                      # swift-testing unit tests (currently 203)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
@@ -54,6 +54,8 @@ changes with real input.
    helper command line for read-only mounts includes `-r`, and historically failing to match it left dead mounts
    behind (see phase-2 §5.12). `home.host` (read-only, autoConnect) is kept in the VM precisely for this regression.
 5. When you touch CLI arguments or the core mount flow, run `Scripts/vm-phase1-test.sh` (35 integration tests).
+   When you touch a native backend, also run the matching `Scripts/vm-phase4-webdav-test.sh` or
+   `Scripts/vm-phase4-ftp-test.sh` (local server, `nobrowse`, read-only, credential absence and unmount).
 6. When you touch preferences/launch behavior: change the defaults once and confirm they are written to
    `defaults read com.remotedrive.app`, and that a new connection is pre-filled with the new defaults; turn off
    「启动时打开主窗口」 (Open main window at launch), relaunch, and confirm no window appears, then use
@@ -144,6 +146,29 @@ changes with real input.
   to find the home directory and does not depend on `HOME`.
 - A GUI app launched from launchd **has no `SSH_AUTH_SOCK`**, so `.agent` authentication is unavailable inside the
   app; passwords/passphrases must go through askpass.
+
+**Protocol backends** (phase-2 §5.25, §5.26)
+
+- `MountEngine` only routes; every protocol-specific step lives in a `MountBackend`
+  (`SSHMountBackend`, `WebDAVBackend`, `FTPBackend`). Do not add protocol branches to the engine's
+  mount prologue.
+- `MountEngine.isRunning` means "the backend is still there": the sshfs process for `.ssh`/`.sftp`,
+  the mount-table entry for `.webdav`/`.ftp`. `masterIsRunning`/`transportIsAlive` is an SSH-only
+  probe; the health check must not call it for native connections.
+- Native mounts have no pid and no helper. On quit `prepareForQuit` is a no-op; the app does not
+  `umount` them, and `remotedrive-unmount` owns teardown just like SSH sub-mounts. A native run
+  state is alive when its supervisor process runs and its mount point is in `MountTable`.
+- WebDAV credentials reach NetFS as in-memory `CFString` arguments; FTP needs them in the
+  `urlWithCredential` userinfo passed straight to NetFS, and that URL must never be logged. The
+  stored `url` stays clean. The credential is never in argv, `connections.json`, a log, or the
+  diagnostics report.
+- Both native mounts set `MNT_DONTBROWSE`, so Finder lists only `RemoteDrive`. FTP always adds
+  `MNT_RDONLY`; validation also rejects a writable FTP connection.
+- NetFS's completion block can lag ~90 seconds. `NetFSClient` cancels at the deadline and accepts
+  the mount when `MountTable` shows it; never wait synchronously for the callback on the main
+  thread.
+- Diagnostics include `<name>-webdav.log` and `<name>-ftp.log` for the matching connection. The
+  URL redaction excludes `/` from the userinfo groups so `host:port/path@something` survives.
 
 **Disconnect/wake supervisor** (phase-2 §5.14)
 

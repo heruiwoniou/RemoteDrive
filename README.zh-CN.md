@@ -7,8 +7,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/macOS-13%2B%20arm64%20%7C%20x86__64-lightgrey)
 
-RemoteDrive 是一个 macOS 菜单栏应用：把多个 SSH/SFTP 远程目录挂载到 Finder 里同一个
-**RemoteDrive** 位置下，用任意 App 浏览、编辑远程文件，不必再反复敲终端 `sshfs` 命令。
+RemoteDrive 是一个 macOS 菜单栏应用：把多个 SSH、SFTP、WebDAV、FTP 远程目录挂载到
+Finder 里同一个 **RemoteDrive** 位置下，用任意 App 浏览、编辑远程文件，不必再反复敲终端
+`sshfs` 命令。
 
 ```text
 Finder → 位置
@@ -29,6 +30,8 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 ## 功能
 
 - 一个 Finder 卷下管理多个连接，可独立连接/断开。
+- 支持 SSH、SFTP、WebDAV（HTTP/HTTPS）和只读 FTP。WebDAV 与 FTP 使用 macOS 自带的
+  NetFS，不需要 FUSE-T 或 sshfs。
 - 支持密钥、password 和 `~/.ssh/config` 别名认证（别名保留
   `ProxyJump`/`Include`/`IdentityFile` 语义）。
 - 只读连接。
@@ -51,10 +54,11 @@ Finder 中只会出现一个卷，每个连接是它的一个子目录；子挂�
 ## 系统要求
 
 - macOS 13 Ventura 或更高版本（arm64 或 x86_64）。
-- [FUSE-T](https://www.fuse-t.org/) 1.2.9 或更高版本（用户态 FUSE，无需内核扩展）。
-- `sshfs` 1.0.2 或更高版本，由单独的上游安装器提供（FUSE-T 安装器不含 sshfs），
-  默认位于 `/usr/local/bin/sshfs`。
-- 能通过 SSH 访问目标主机；运行时不需要 root 权限。
+- SSH、SFTP 连接需要 [FUSE-T](https://www.fuse-t.org/) 1.2.9 或更高版本（用户态 FUSE，
+  无需内核扩展），以及 `sshfs` 1.0.2 或更高版本（由单独的上游安装器提供，FUSE-T
+  安装器不含 sshfs，默认位于 `/usr/local/bin/sshfs`）。WebDAV、FTP 使用系统自带的
+  NetFS，两者都不需要。
+- 能访问目标主机；运行时不需要 root 权限。
 
 安装 FUSE-T/sshfs 需要管理员授权。RemoteDrive 会下载并打开官方安装器，
 密码由 Apple 的“安装器”自己询问，App 不会向你要密码。
@@ -109,9 +113,10 @@ Scripts/uninstall.sh --purge     # 同时删除连接、密钥、主机密钥和
 
 ## 工作原理
 
-一个 APFS sparsebundle 挂载为 `/Volumes/RemoteDrive`，每个连接是其中的一个
-`sshfs` 挂载，复用同一条 `ssh` ControlMaster 连接。退出应用时只结束 `sshfs`
-和 FUSE-T helper，由独立的 `remotedrive-unmount` 进程完成卸载子挂载和分离卷。
+一个 APFS sparsebundle 挂载为 `/Volumes/RemoteDrive`，每个连接是其中的一个子挂载：
+SSH、SFTP 使用 `sshfs`，复用同一条 `ssh` ControlMaster 连接；WebDAV、FTP 走系统自带的
+NetFS（FTP 固定只读）。退出应用时先结束自己的进程，再由独立的 `remotedrive-unmount`
+进程完成卸载子挂载和分离卷。
 
 设计与全部已知坑见 [docs/architecture.md](docs/architecture.md) 和
 [docs/maintenance.md](docs/maintenance.md)（工程文档仅英文）。
@@ -121,7 +126,7 @@ Scripts/uninstall.sh --purge     # 同时删除连接、密钥、主机密钥和
 需要 CommandLineTools 或带 Swift 6 的 Xcode；挂载测试还需要 FUSE-T/sshfs。
 
 ```bash
-swift build && swift test        # 173 个 swift-testing 单元测试
+swift build && swift test        # 203 个 swift-testing 单元测试
 swift run remotedrivectl doctor
 swift run remotedrivectl mount --name dev --host example.com --user me \
     --path /home/me/project --key ~/.ssh/id_ed25519 --trust-host-key

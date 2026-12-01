@@ -42,13 +42,22 @@ remotedrivectl hostkey trust --host H [--port P] [--type T]
 remotedrivectl sparsebundle status|create|attach|detach
 
 remotedrivectl mount --name N --host H --user U --path P \
-    [--port P] [--key PATH] [--trust-host-key] [--read-only] [--no-reconnect] \
-    [--timeout S] [--server-alive-interval S]
+    [--port P] [--key PATH] [--protocol ssh|sftp|webdav|ftp] [--trust-host-key] \
+    [--read-only] [--no-reconnect] [--timeout S] [--server-alive-interval S] \
+    [--askpass-from-env VAR] [--webdav-secure true|false] [--password-env VAR]
 remotedrivectl mount --name N --ssh-config ALIAS --path P [other options]
 remotedrivectl ssh-hosts
 remotedrivectl list
 remotedrivectl unmount <name>
 ```
+
+`--protocol` defaults to `ssh`. `sftp` uses the same sshfs transport (sshfs speaks the SFTP
+subsystem), so host-key, key/agent/askpass credential and reconnect behavior are identical.
+`webdav` and `ftp` mount through the system's NetFS stack, so they need no FUSE-T or sshfs: the
+CLI takes the credential from the environment variable named by `--password-env`
+(never from argv), WebDAV selects HTTP or HTTPS with `--webdav-secure true|false`, and FTP is
+read-only by construction and rejects the SSH-only flags (`--ssh-config`, `--key`,
+`--trust-host-key`, `--askpass-from-env`).
 
 `--ssh-config ALIAS` connects using a host alias from `~/.ssh/config`: HostName/User/Port/
 IdentityFile/ProxyJump/Include are all applied by ssh itself, and the host key is verified using the user's
@@ -69,6 +78,11 @@ The ordering of steps in `mount` is deliberate:
 8. Poll the mount table until ready, write RunState, and enter the supervisor.
 
 Failure at any step rolls back: unmount sshfs, exit the master, and delete the socket, leaving no stray processes.
+
+For `--protocol webdav|ftp`, steps 4–7 are replaced by one NetFS mount: there is no host key to
+verify and no ControlMaster; the user and credential reach `NetFSMountURLAsync` in memory (FTP
+only via the URL userinfo, which is never logged), the mount waits for the mount-table entry, and
+`unmount` uses the same forced-unmount path.
 
 ## 3. Validation Results
 

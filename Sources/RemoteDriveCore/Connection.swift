@@ -45,6 +45,16 @@ public enum ConnectionProtocol: String, Codable, CaseIterable, Sendable {
     public var isNative: Bool {
         self == .webdav || self == .ftp
     }
+
+    /// Localized protocol name used in status text and diagnostics.
+    public var displayName: String {
+        switch self {
+        case .ssh: return localized("SSH")
+        case .sftp: return localized("SFTP")
+        case .webdav: return localized("WebDAV")
+        case .ftp: return localized("FTP")
+        }
+    }
 }
 
 public struct Connection: Codable, Identifiable, Equatable, Sendable {

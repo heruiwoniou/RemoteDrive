@@ -51,7 +51,8 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 |---|---|
 | Menu-bar icon + menu (connection list, connect/disconnect, connect all/disconnect all, Finder, quit) | Implemented |
 | Main window: connection list, status dots, connect/disconnect/Finder/copy path | Implemented |
-| Add/edit/delete connections (name, host, port, user, path, authentication method, read-only, auto-connect at launch) | Implemented |
+| Add/edit/delete connections (protocol, name, host, port, user, path, authentication method, read-only, auto-connect at launch) | Implemented |
+| SFTP mounts (first-class protocol over the existing sshfs transport) | Implemented: the editor's protocol picker offers SFTP, the CLI takes `--protocol sftp`, and routing selects `SSHMountBackend` because sshfs already speaks the SFTP subsystem; host key, authentication, keep-alive and reconnect behave exactly like SSH (see `docs/maintenance.md` §3) |
 | WebDAV mounts (native NetFS, HTTP/HTTPS, in-memory credentials, `nobrowse`, read-only) | Implemented: the editor offers WebDAV next to SSH/SFTP, the CLI takes `--protocol webdav --webdav-secure true\|false --password-env VAR`, and setup readiness no longer requires FUSE-T/sshfs for native-only profiles (see §5.25) |
 | FTP mounts (native NetFS, read-only only, `nobrowse`, plaintext warning) | Implemented: the editor offers FTP with host/port (default 21)/path/user/credential, forces read-only on and disabled, and warns that FTP is plaintext; the CLI takes `--protocol ftp --password-env VAR` and rejects the SSH-only flags; the credential reaches NetFS only as the in-memory URL userinfo and never a log (see §5.26) |
 | Connect directly using a host alias from `~/.ssh/config` (HostName/User/Port/IdentityFile/ProxyJump/Include) | Implemented (see §5.10) |
@@ -65,13 +66,13 @@ The CLI's `mount` has already moved onto the same `MountEngine`, so the two path
 | Clean up stale mounts/state after a crash and restart | Implemented (`StaleStateReconciler`, same code path as CLI `cleanup` and `remotedrive-unmount`); when a connection encounters a stale mount it automatically performs targeted cleanup and reconnects; if `umount` is refused it falls back to DiskArbitration (see §5.12) |
 | Quitting while a mount is in progress (e.g. the password sheet has not been filled in) | Implemented: cancels and cleans up, quits in about 100 ms |
 | Immediate restart after quit | Implemented: old connections are cleaned up, and the new instance's mounts are protected and retried automatically |
-| Unit tests (swift-testing) | Implemented, 173 tests (`swift test`) |
+| Unit tests (swift-testing) | Implemented, 203 tests (`swift test`) |
 | Login item (SMAppService) | Implemented: the "登录时启动" ("Launch at login") switch on the "通用" ("General") page of preferences, `register`/`unregister`, status copy, and `requiresApproval` guidance (see §5.9) |
 | Preferences window | Implemented: standalone "RemoteDrive 设置" ("RemoteDrive Settings") window (menu "设置…" ("Settings…") / ⌘, plus the gear button in the main window), with three tabs: "通用" (General, login item and open main window at launch), "新建连接" (New Connection, default remote path, read-only, auto-connect, reconnect on disconnect, keep-alive interval), and "高级" (Advanced, open logs/run state directories, restore defaults). Values are written to `UserDefaults` immediately (`pref.*`), and the new-connection editor pre-fills from them (see §5.13) |
 | Launch behavior | Implemented: when `pref.openMainWindowOnLaunch` is off, launch leaves only the menu-bar icon; launching the app again via `open`/Finder calls `applicationShouldHandleReopen` to open the main window |
-| Disconnect/wake supervisor | Implemented: watches sshfs exit and reports the cause (with the last line of the sshfs log); `NWPathMonitor` + wake notification trigger recovery; 30-second health check (two consecutive checks of sshfs alive + `ssh -O check`); exponential backoff reconnect at 2/4/8/16/32/60 seconds, at most 6 attempts; manual disconnect does not reconnect (see §5.14) |
+| Disconnect/wake supervisor | Implemented: watches sshfs exit and reports the cause (with the last line of the sshfs log); `NWPathMonitor` + wake notification trigger recovery; 30-second health check (two consecutive checks of sshfs alive + `ssh -O check` for the SSH family; native WebDAV/FTP mounts use only the mount table and never run `ssh -O check`); exponential backoff reconnect at 2/4/8/16/32/60 seconds, at most 6 attempts; manual disconnect does not reconnect (see §5.14, §5.27) |
 | Finder Eject coordination | Implemented (MVP+): the app registers DiskArbitration unmount/eject approvals; when there are still sub-mounts inside the volume it refuses with a Chinese dissenter (Finder shows the reason), and at the same time automatically runs "全部断开" ("Disconnect All"), so the user's next eject succeeds; the volume path comes from the DA description, and the sub-mount count reads only the mount table (see §5.15) |
-| Copy Diagnostics | Implemented: "复制诊断信息" ("Copy Diagnostics") in the main-window footer and the menu-bar menu builds a plain-text report (app/macOS/FUSE-T/sshfs versions, mount table, connection metadata, last 120 lines of each log, and the archived log of the previous sshfs attempt), redacts credential-looking values, copies it to the pasteboard, and saves it under `~/Library/Logs/RemoteDrive/diagnostics-<timestamp>.txt` (0600); `unmount.log` rotates at 256 KB keeping two archives (see §5.16, §5.24) |
+| Copy Diagnostics | Implemented: "复制诊断信息" ("Copy Diagnostics") in the main-window footer and the menu-bar menu builds a plain-text report (app/macOS/FUSE-T/sshfs versions, mount table, connection metadata, last 120 lines of each log — sshfs, master, `webdav.log` and `ftp.log` — and the archived log of the previous sshfs attempt), redacts credential-looking values, copies it to the pasteboard, and saves it under `~/Library/Logs/RemoteDrive/diagnostics-<timestamp>.txt` (0600); `unmount.log` rotates at 256 KB keeping two archives (see §5.16, §5.24, §5.27) |
 | Connection-name rules | Implemented: `/`, `:`, `,`, `\` and whitespace runs become `-`; NFC normalization, 64-character truncation, case-insensitive collision suffix `(2)`, `(3)`…; runtime paths never contain whitespace (see §5.16) |
 | Update check | Implemented: "检查更新…" ("Check for Updates…") in the menu and Settings, an optional daily GitHub Releases check (default on), SemVer comparison against the exact embedded tag, and an alert that opens the release page; it never downloads or installs in place (see §5.21) |
 | Localization | Implemented (MVP): English and Simplified Chinese UI selected by the system language; `Resources/{en,zh-Hans}.lproj/Localizable.strings` are copied into `Contents/Resources` by `Scripts/build-app.sh`; menu, main window, setup, sheets, connection editor, preferences, status labels, alerts, and the Finder eject dissenter are translated. Low-level mount-layer error descriptions remain Chinese (see §5.17 and §6) |
@@ -94,7 +95,10 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | Delete connection (context menu) | menu item "删除" ("Delete") takes effect; removed from both the list and `connections.json` |
 | Finder browsing | `/Volumes/RemoteDrive` opens in Finder; the subdirectory `loopback` is browsable (1 item) |
 | CLI regression | `Scripts/vm-phase1-test.sh` passes all 35 tests |
-| Unit tests | `swift test` passes all 173 tests (available after accepting the Xcode 27.2 license) |
+| WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 24/24 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected with a WebDAV/NetFS error (the script dismisses the `webdav_cert_ui` helper it started) |
+| FTP integration (phase 4) | `Scripts/vm-phase4-ftp-test.sh` passes 17/17 checks against a local pyftpdlib server: the mount is always read-only and `nobrowse`, listing/reading work, writes are rejected, neither `ps` nor the FTP log contains the credential, and unmount leaves no `ftpfs_agent` |
+| Quit regression (multi-protocol branch) | `Scripts/vm-quit-test.sh 3` passes 3/3 rounds with the two SSH autoConnect connections (one read-only): the app exits in 0.46–2.37 s, the helper removes both sub-mounts, leaves an empty run directory and detaches the volume, and no sshfs/helper/`--dontbrowse` strays remain |
+| Unit tests | `swift test` passes all 203 tests (available after accepting the Xcode 27.2 license) |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
@@ -131,7 +135,11 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 Parts not yet automated: the menu-bar status item menu (still has no name in AX, see §5.4), visual
 confirmation of the Finder "位置" ("Locations") sidebar (the macOS 26 Finder window AX tree no longer
 exposes the sidebar, and the VM's ssh session has no screen-recording permission, see §5.8), and
-"actually launches automatically after login" (requires logout/restart, see §5.9).
+"actually launches automatically after login" (requires logout/restart, see §5.9). The
+cross-protocol GUI launch → quit → relaunch round is not automated either: the phase-4 scripts
+exercise the CLI, and `Scripts/vm-quit-test.sh` covers the app's SSH autoConnect connections. The
+native `nobrowse` evidence is the mount-table flag; the manual Finder check (§5.25) is still owned
+by the user.
 
 ## 5. New Pitfalls Encountered in This Phase
 
@@ -975,6 +983,40 @@ nor the userinfo, a failing status becomes an FTP-named error, and a missing cre
 the mount closure runs. `Scripts/vm-phase4-ftp-test.sh` runs a loopback pyftpdlib server whose
 credential comes from the environment, mounts it, checks listing/reading, read-only rejection, the
 absent credential in `ps` and in the FTP log, and that unmount leaves no `ftpfs_agent`.
+
+### 5.27 Cross-protocol lifecycle: native mounts have no sshfs and no master
+
+**Problem**: after the WebDAV/FTP backends landed, two SSH assumptions still leaked into the app.
+The health check fell through to `engine.masterIsRunning()` for every protocol, so a WebDAV/FTP
+connection would spawn `ssh -O check` 30 seconds after mounting and treat its false answer as a
+dead master; the native session-end text ("连接已断开（远端挂载已消失）") also had no
+localization key. Diagnostics had a redaction trap: the `(https?|ftp)://` userinfo pattern matched
+a port in a userinfo-less URL and mangled `https://example.com:8443/icons/star@2x.png` into a
+fake credential.
+
+**Solution**: `MountHealth.evaluate` is the single decision the health check uses. When
+`MountEngine.isRunning` is false it returns the reason, and the app reports the disconnect and
+schedules a reconnect; when it is true, only the SSH family continues into the ControlMaster
+probe. For `.webdav`/`.ftp`, `isRunning` is the `MountTable` entry and `ssh -O check` is never
+run. `MountHealth.sessionEndReason` names the localized protocol (`WebDAV`/`FTP`) for native
+connections instead of an sshfs exit code; `ConnectionProtocol.displayName` supplies the name and
+both `.lproj` tables carry the new keys. The native backends' `waitUntilExit` polls the mount
+table, so the exit monitor and the health check report the same event with the same wording.
+
+**Quit ordering**: native mounts have no process the app can kill. `prepareForQuit` is a no-op,
+the app still stops only sshfs/askpass, and `remotedrive-unmount` unmounts the native sub-mounts
+and detaches the volume in the same session. Run state stays per connection on failure, and a
+native run state is considered alive while its supervisor and mount-table entry exist (§5.25).
+
+**Diagnostics**: the report includes `<name>-webdav.log` and `<name>-ftp.log` next to the SSH
+logs, and the URL redaction excludes `/` from both userinfo groups, so a port followed by a path
+and a later `@` is left alone. `Diagnostics.makeReport` takes an injectable logs directory so
+tests can write fixture logs without touching `~/Library/Logs/RemoteDrive`.
+
+Tests: `MountBackendRoutingTests.nativeMountDisappearanceIsReportedAsDisconnected` (a fake native
+backend with `isRunning == false` yields a reconnect decision that names WebDAV, not sshfs),
+`sessionEndReasonNamesTheProtocol`, `DiagnosticsTests.diagnosticsIncludesWebDAVAndFTPLogs` and
+`redactionLeavesPortsAndLaterAtSignsAlone`.
 
 ## 6. Known Gaps
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual

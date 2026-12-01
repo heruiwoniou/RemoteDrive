@@ -15,6 +15,9 @@
 "等待确认主机密钥" = "Waiting for host key confirmation";
 "正在清理残留挂载…" = "Cleaning up a leftover mount…";
 "连接已断开（sshfs 已退出）" = "Disconnected (sshfs exited)";
+"连接已断开（%@ 挂载已消失）" = "Disconnected (%@ mount disappeared)";
+"SSH" = "SSH";
+"WebDAV" = "WebDAV";
 "SSH 主连接已断开" = "SSH master connection closed";
 "连接已断开（sshfs 退出码 %lld）" = "Disconnected (sshfs exit code %lld)";
 "主机密钥未确认" = "Host key not confirmed";

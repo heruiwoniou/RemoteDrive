@@ -173,6 +173,57 @@ struct MountBackendRoutingTests {
         #expect(backend is WebDAVBackend)
     }
 
+    @Test func nativeMountDisappearanceIsReportedAsDisconnected() throws {
+        try RemoteDriveTestEnvironment.withTemporaryHome { _ in
+            let connection = Connection(
+                name: "health-webdav",
+                host: "example.com",
+                port: 443,
+                username: "me",
+                remotePath: "/dav",
+                auth: .password,
+                protocolKind: .webdav
+            )
+            let fake = FakeBackend()
+            let engine = makeEngine(connection: connection, fake: fake)
+            _ = try engine.mount(trustNewHostKey: false, ensureVolume: false)
+
+            // A native backend is the mount table entry: once it is gone the
+            // health check has to report a disconnect and reconnect.
+            fake.isRunning = false
+            let decision = MountHealth.evaluate(
+                connection: connection,
+                backendRunning: engine.isRunning
+            )
+            guard case .reconnect(let reason) = decision else {
+                Issue.record("a native mount that disappeared must be reported as disconnected")
+                return
+            }
+            #expect(reason.contains("已断开"))
+            #expect(reason.contains("WebDAV"))
+            #expect(!reason.lowercased().contains("sshfs"))
+        }
+    }
+
+    @Test func sessionEndReasonNamesTheProtocol() {
+        let connection = Connection(
+            name: "status-webdav",
+            host: "example.com",
+            port: 443,
+            username: "me",
+            remotePath: "/dav",
+            auth: .password,
+            protocolKind: .webdav
+        )
+        let reason = MountHealth.sessionEndReason(
+            connection: connection,
+            status: 0,
+            log: ""
+        )
+        #expect(reason.contains("WebDAV"))
+        #expect(!reason.lowercased().contains("sshfs"))
+    }
+
     @Test func runStateWithoutProtocolDecodesAsSSH() throws {
         let json = """
         {

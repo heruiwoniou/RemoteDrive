@@ -534,7 +534,7 @@ final class AppModel: ObservableObject {
         guard engines[id] === engine else { return }
         engines[id] = nil
         masterDeadTicks[id] = nil
-        let reason = Self.sessionEndReason(
+        let reason = MountHealth.sessionEndReason(
             connection: connection,
             status: status,
             // The sshfs log says nothing about a native mount; its own log is
@@ -648,18 +648,23 @@ final class AppModel: ObservableObject {
                   status(for: connection).isMounted
             else { continue }
 
-            let sshfsAlive = await Task.detached { engine.isRunning }.value
+            let backendAlive = await Task.detached { engine.isRunning }.value
             guard engines[id] === engine else { continue }
-            if !sshfsAlive {
+            if case .reconnect(let reason) = MountHealth.evaluate(
+                connection: connection,
+                backendRunning: backendAlive
+            ) {
                 engines[id] = nil
-                let reason = connection.protocolKind.isNative
-                    ? localized("连接已断开")
-                    : localized("连接已断开（sshfs 已退出）")
+                masterDeadTicks[id] = nil
                 Self.log.error("health: backend gone for \(connection.name, privacy: .public)")
                 statuses[id] = .failed(reason)
                 scheduleReconnect(connection, reason: reason)
                 continue
             }
+
+            // Native mounts have no ControlMaster: the mount table is the only
+            // liveness signal, and `ssh -O check` must never run for them.
+            guard connection.protocolKind.isSSHFamily else { continue }
 
             let masterAlive = await Task.detached { engine.masterIsRunning() }.value
             guard engines[id] === engine else { continue }
@@ -692,22 +697,6 @@ final class AppModel: ObservableObject {
         }
         retries[id] = nil
         scheduleReconnect(connection, reason: reason)
-    }
-
-    private static func sessionEndReason(
-        connection: Connection,
-        status: Int32,
-        log: String
-    ) -> String {
-        let base = connection.protocolKind.isNative
-            ? localized("连接已断开（远端挂载已消失）")
-            : localized("连接已断开（sshfs 退出码 %lld）", status)
-        let line = log
-            .split(whereSeparator: \.isNewline)
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .last { !$0.isEmpty }
-        guard let line, !line.isEmpty, line.count <= 160 else { return base }
-        return "\(base)：\(line)"
     }
 
     func trustHostKey(prompt: HostKeyPrompt) {
