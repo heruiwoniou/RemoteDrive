@@ -484,7 +484,7 @@ mountOptions[kNetFSMountFlagsKey] = NSNumber(value: MNT_DONTBROWSE | (readOnly ?
 mountOptions[kNetFSSoftMountKey] = true
 ```
 
-Build the URL with `URLComponents` (`http`/`https`, host, port, percent-encoded path); never set `user`/`password` on it. Call the async variant and wait on a semaphore; on timeout call `NetFSMountURLCancel` and throw. Map positive errno and negative OSStatus to Chinese descriptions. Write one line to the WebDAV log with the URL and status, never the password.
+Build the URL with `URLComponents` (`http`/`https`, host, port, percent-encoded path); never set `user`/`password` on it. Call the async variant and wait on a semaphore with a deadline. The spike showed the completion callback can arrive ~90 s after the mount is already usable, so on deadline call `NetFSMountURLCancel` and then poll `MountTable.isMounted` for a few seconds: if the mount appeared, treat the mount as successful; otherwise throw. Map positive errno and negative OSStatus to Chinese descriptions. Write one line to the WebDAV log with the URL and status, never the password.
 
 - [ ] **Step 4: Implement `WebDAVBackend`**
 
@@ -558,10 +558,10 @@ git commit -m "Mount WebDAV servers through NetFS"
 - [ ] **Step 1: Write the failing tests**
 
 - `ftpIsAlwaysReadOnly`: a `.ftp` connection produces `MNT_RDONLY` even if the connection object says otherwise (defence in depth).
-- `ftpURLNeverContainsThePassword`: the mount request URL has no userinfo.
+- `ftpCredentialNeverReachesTheLog`: the FTP request carries the userinfo in memory (NetFS ignores the separate user/credential parameters for `ftp://`), and the log line written for the mount contains neither the credential nor the userinfo.
 - `ftpMountFailureNamesFTP`.
 
-If Task 1 showed NetFS cannot mount `ftp://`, these tests drive `mount_ftp` through `Process` instead; the test asserts argv contains no password and the password arrives on the pty.
+The spike proved NetFS mounts `ftp://` only with the credential in the in-memory URL userinfo; that URL must never be written to a log, passed to a process, or put in the diagnostics report.
 
 - [ ] **Step 2: Run and watch them fail**
 
@@ -570,7 +570,7 @@ Expected: compile failure.
 
 - [ ] **Step 3: Implement `FTPBackend`**
 
-Reuse `NetFSClient` with an `ftp://` URL and `MNT_RDONLY | MNT_DONTBROWSE`. Fetch the secret through the same injected lookup. `unmount`, `prepareForQuit`, `waitUntilExit`, `isRunning` mirror `WebDAVBackend`; `logURL` = `RemoteDrivePaths.ftpLog(for:)`. Call `progress(.connecting)` and `progress(.mounting)` like WebDAV.
+Reuse `NetFSClient` with an `ftp://` URL whose userinfo is set in memory (the spike showed the separate user/credential parameters fail with status 1 for FTP), plus `MNT_RDONLY | MNT_DONTBROWSE`. Fetch the secret through the same injected lookup. `unmount`, `prepareForQuit`, `waitUntilExit`, `isRunning` mirror `WebDAVBackend`; `logURL` = `RemoteDrivePaths.ftpLog(for:)`. Call `progress(.connecting)` and `progress(.mounting)` like WebDAV. Use the same deadline/cancel/poll-MountTable handling as WebDAV.
 
 - [ ] **Step 4: Editor and CLI**
 
@@ -639,7 +639,7 @@ Include `webdav.log` and `ftp.log` tails for the matching connections; keep the 
 
 - [ ] **Step 6: Run the VM round**
 
-For each protocol: launch → the autoConnect connection mounts → quit → `remotedrive-unmount` leaves no sub-mounts or agent processes and detaches the volume → relaunch → the connection reconnects. Run `Scripts/vm-phase4-webdav-test.sh`, `Scripts/vm-phase4-ftp-test.sh` and the existing `Scripts/vm-quit-test.sh 3`.
+For each protocol: launch → the autoConnect connection mounts → quit → `remotedrive-unmount` leaves no sub-mounts or agent processes and detaches the volume → relaunch → the connection reconnects. Run `Scripts/vm-phase4-webdav-test.sh`, `Scripts/vm-phase4-ftp-test.sh` and the existing `Scripts/vm-quit-test.sh 3`. The spike verified `nobrowse` from the mount-table flag; `agent-desktop` is not installed in the guest, so also record whether Finder's Locations stays clean when the user performs that manual check.
 
 - [ ] **Step 7: Run the full suite and commit**
 
