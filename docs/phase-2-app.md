@@ -987,12 +987,14 @@ absent credential in `ps` and in the FTP log, and that unmount leaves no `ftpfs_
 ### 5.27 Cross-protocol lifecycle: native mounts have no sshfs and no master
 
 **Problem**: after the WebDAV/FTP backends landed, two SSH assumptions still leaked into the app.
-The health check fell through to `engine.masterIsRunning()` for every protocol, so a WebDAV/FTP
-connection would spawn `ssh -O check` 30 seconds after mounting and treat its false answer as a
-dead master; the native session-end text ("连接已断开（远端挂载已消失）") also had no
-localization key. Diagnostics had a redaction trap: the `(https?|ftp)://` userinfo pattern matched
-a port in a userinfo-less URL and mangled `https://example.com:8443/icons/star@2x.png` into a
-fake credential.
+The health check called `engine.masterIsRunning()` for every protocol. It delegated to the
+backend's `transportIsAlive()`, and both native backends return a constant true, so no ssh probe
+actually ran for native mounts; the defect was that native liveness was coupled to an SSH-only
+ControlMaster probe that could never say anything useful (and the master-restart path needs two
+ticks, about 60 seconds). The native session-end text ("连接已断开（远端挂载已消失）") also had
+no localization key. Diagnostics had a redaction trap: the `(https?|ftp)://` userinfo pattern
+matched a port in a userinfo-less URL and mangled `https://example.com:8443/icons/star@2x.png`
+into a fake credential.
 
 **Solution**: `MountHealth.evaluate` is the single decision the health check uses. When
 `MountEngine.isRunning` is false it returns the reason, and the app reports the disconnect and
