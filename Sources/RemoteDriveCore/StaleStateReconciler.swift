@@ -64,12 +64,16 @@ public enum StaleStateReconciler {
             if alive, let pid = state.sshfsPID {
                 _ = CleanupService.terminateSSHFS(pid: pid, wait: 3)
             }
-            CleanupService.terminateHelper(volname: state.name)
-            CleanupService.terminateStaleMasters(socketPath: state.socketPath)
-            try? FileManager.default.removeItem(atPath: state.socketPath)
-            try? FileManager.default.removeItem(
-                atPath: RemoteDrivePaths.askpassSocket(for: state.name).path
-            )
+            if isSSHFamily(state) {
+                CleanupService.terminateHelper(volname: state.name)
+                if let socketPath = state.socketPath {
+                    CleanupService.terminateStaleMasters(socketPath: socketPath)
+                    try? FileManager.default.removeItem(atPath: socketPath)
+                }
+                try? FileManager.default.removeItem(
+                    atPath: RemoteDrivePaths.askpassSocket(for: state.name).path
+                )
+            }
 
             var cleared = true
             if MountTable.isMounted(state.mountPoint) {
@@ -217,11 +221,15 @@ public enum StaleStateReconciler {
             if let pid = state.sshfsPID, CleanupService.isProcessRunning(pid) {
                 _ = CleanupService.terminateSSHFS(pid: pid, wait: 3)
             }
-            CleanupService.terminateStaleMasters(socketPath: state.socketPath)
-            try? FileManager.default.removeItem(atPath: state.socketPath)
-            try? FileManager.default.removeItem(
-                atPath: RemoteDrivePaths.askpassSocket(for: state.name).path
-            )
+            if isSSHFamily(state) {
+                if let socketPath = state.socketPath {
+                    CleanupService.terminateStaleMasters(socketPath: socketPath)
+                    try? FileManager.default.removeItem(atPath: socketPath)
+                }
+                try? FileManager.default.removeItem(
+                    atPath: RemoteDrivePaths.askpassSocket(for: state.name).path
+                )
+            }
         }
 
         if let pid = CleanupService.findSSHFSPID(mountPoint: mountPoint) {
@@ -240,6 +248,12 @@ public enum StaleStateReconciler {
             CleanupService.removeMountPointIfEmpty(mountPoint)
         }
         return cleared
+    }
+
+    /// Only SSH-family mounts start sshfs, a ControlMaster and an askpass
+    /// socket. Native mounts have no FUSE-T helper or control socket to clean.
+    private static func isSSHFamily(_ state: RunState) -> Bool {
+        state.protocolKind == .ssh || state.protocolKind == .sftp
     }
 
     /// Removes `.sock` files (ControlMaster and askpass sockets) left in the run

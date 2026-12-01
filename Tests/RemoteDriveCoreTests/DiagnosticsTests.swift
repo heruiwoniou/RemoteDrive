@@ -46,6 +46,30 @@ struct DiagnosticsTests {
         #expect(report.hasSuffix("\n"))
     }
 
+    @Test func redactsHTTPAndFTPUserInfo() {
+        let output = Diagnostics.redact(
+            "https://me:s3cret@example.com/dav\n"
+                + "ftp://me:s3cret@example.com/"
+        )
+        #expect(!output.contains("s3cret"))
+        #expect(output.contains("https://me:<redacted>@example.com/dav"))
+        #expect(output.contains("ftp://me:<redacted>@example.com/"))
+    }
+
+    @Test func reportNamesTheConnectionProtocol() {
+        let connection = Connection(
+            name: "dav-diag",
+            host: "example.com",
+            port: 443,
+            username: "me",
+            remotePath: "/dav",
+            auth: .agent,
+            protocolKind: .webdav
+        )
+        let report = Diagnostics.makeReport(connections: [connection])
+        #expect(report.contains("protocol=webdav"))
+    }
+
     @Test func writeCreatesPrivateFile() throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("remotedrive-diagnostics-\(UUID().uuidString)")

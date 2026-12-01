@@ -52,6 +52,7 @@ public enum Diagnostics {
                     + " \(connection.remotePath)"
                     + " [\(flags.joined(separator: ", "))]"
                     + " auth=\(connection.auth.kind.rawValue)"
+                    + " protocol=\(connection.protocolKind.rawValue)"
             )
         }
         lines.append("")
@@ -59,27 +60,34 @@ public enum Diagnostics {
         lines.append("== Logs ==")
         let logs = RemoteDrivePaths.logsDirectory
         for connection in connections {
-            appendLog(
-                "\(connection.displayName) sshfs",
-                url: RemoteDrivePaths.sshfsLog(for: connection.displayName),
-                to: &lines
-            )
-            // The attempt that failed is archived by the attempt that
-            // follows it, so a report made after a retry still carries the
-            // failure that caused the retry.
-            appendLog(
-                "\(connection.displayName) sshfs previous attempt",
-                url: URL(
-                    fileURLWithPath:
-                        RemoteDrivePaths.sshfsLog(for: connection.displayName).path + ".1"
-                ),
-                to: &lines
-            )
-            appendLog(
-                "\(connection.displayName) master",
-                url: RemoteDrivePaths.masterLog(for: connection.displayName),
-                to: &lines
-            )
+            // The SSH family logs through sshfs and the ControlMaster. Native
+            // backends add their own log files (Tasks 5/6).
+            switch connection.protocolKind {
+            case .ssh, .sftp:
+                appendLog(
+                    "\(connection.displayName) sshfs",
+                    url: RemoteDrivePaths.sshfsLog(for: connection.displayName),
+                    to: &lines
+                )
+                // The attempt that failed is archived by the attempt that
+                // follows it, so a report made after a retry still carries the
+                // failure that caused the retry.
+                appendLog(
+                    "\(connection.displayName) sshfs previous attempt",
+                    url: URL(
+                        fileURLWithPath:
+                            RemoteDrivePaths.sshfsLog(for: connection.displayName).path + ".1"
+                    ),
+                    to: &lines
+                )
+                appendLog(
+                    "\(connection.displayName) master",
+                    url: RemoteDrivePaths.masterLog(for: connection.displayName),
+                    to: &lines
+                )
+            case .webdav, .ftp:
+                break
+            }
         }
         appendLog(
             "unmount",
@@ -142,7 +150,8 @@ public enum Diagnostics {
             + ")(\\s*[:=]\\s*)(\\S+)"
         let patterns: [(pattern: String, template: String)] = [
             (credentialPattern, "$1$2<redacted>"),
-            (#"ssh://([^/@\s]+):([^@\s]+)@"#, "ssh://$1:<redacted>@")
+            (#"ssh://([^/@\s]+):([^@\s]+)@"#, "ssh://$1:<redacted>@"),
+            (#"(https?|ftp)://([^/@\s]+):([^@\s]+)@"#, "$1://$2:<redacted>@")
         ]
         for entry in patterns {
             guard let regex = try? NSRegularExpression(pattern: entry.pattern)

@@ -735,16 +735,18 @@ struct CLI {
                 _ = CleanupService.forceUnmount(state.mountPoint)
                 _ = CleanupService.waitForUnmount(state.mountPoint, timeout: 5)
             }
-            _ = try? ProcessRunner.run(
-                executable: RemoteDrivePaths.ssh,
-                arguments: [
-                    "-S", state.socketPath,
-                    "-O", "exit",
-                    state.destination
-                ],
-                timeout: 10
-            )
-            try? FileManager.default.removeItem(atPath: state.socketPath)
+            if let socketPath = state.socketPath {
+                _ = try? ProcessRunner.run(
+                    executable: RemoteDrivePaths.ssh,
+                    arguments: [
+                        "-S", socketPath,
+                        "-O", "exit",
+                        state.destination
+                    ],
+                    timeout: 10
+                )
+                try? FileManager.default.removeItem(atPath: socketPath)
+            }
             if let supervisorPID = state.supervisorPID,
                CleanupService.isProcessRunning(supervisorPID) {
                 _ = CleanupService.terminate(
