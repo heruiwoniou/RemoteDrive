@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.2] - 2026-12-02
+
+### Fixed
+
+- Show the WebDAV editor labels in English ([#30](https://github.com/heruiwoniou/RemoteDrive/pull/30))
+- Fix the WebDAV crash after a GUI mount and the setup page from the menu ([#31](https://github.com/heruiwoniou/RemoteDrive/pull/31))
+
 ## [0.4.0-alpha.1] - 2026-12-02
 
 ### Added
