@@ -189,7 +189,7 @@ Scripts/
 
 ---
 
-## Phase 4 — Multi-Protocol Support (WebDAV, FTP, SFTP)
+## Phase 4 — Multi-Protocol Support (WebDAV, FTP, SFTP) (Completed)
 
 **Goal**: A connection is no longer tied to SSH. The same app mounts WebDAV and FTP
 servers and offers SFTP as a first-class protocol, while keeping the Finder
