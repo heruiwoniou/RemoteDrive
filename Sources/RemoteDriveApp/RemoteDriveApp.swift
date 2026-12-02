@@ -183,9 +183,11 @@ struct MenuContent: View {
         }
         // The setup page can be left aside on a first launch (see
         // `SetupStatus.canContinueWithoutSSHDependencies`); this keeps it
-        // reachable afterwards.
+        // reachable afterwards, including a WebDAV/FTP-only list whose
+        // readiness no longer depends on FUSE-T/sshfs.
         Button("环境准备…") {
             model.setupDeferred = false
+            model.setupRequested = true
             AppDelegate.shared.showMainWindow()
         }
         Divider()
@@ -263,11 +265,11 @@ struct MainView: View {
             if !model.setup.checked {
                 ProgressView("正在检查环境…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !model.setup.isReady(for: model.connections),
-                      !(model.setupDeferred
-                        && model.setup.canContinueWithoutSSHDependencies(
-                            for: model.connections
-                        )) {
+            } else if model.setup.showsSetupPage(
+                for: model.connections,
+                deferred: model.setupDeferred,
+                requested: model.setupRequested
+            ) {
                 SetupView(model: model)
             } else {
                 connectionList

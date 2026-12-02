@@ -9,7 +9,7 @@ The per-phase design and pitfall notes live in [phase-0](phase-0-findings.md) / 
 
 ```bash
 swift build                     # All targets (Core, CLI, App, askpass, unmount helper)
-swift test                      # swift-testing unit tests (currently 224)
+swift test                      # swift-testing unit tests (currently 228)
 
 Scripts/build-app.sh            # Assemble build/RemoteDrive.app (ad-hoc signed)
 Scripts/build-dmg.sh            # Universal DMG + SHA-256 (SKIP_BUILD=1 to package the current app)
@@ -188,7 +188,11 @@ changes with real input.
 - NetFS's completion block can lag ~90 seconds. `NetFSClient` waits `MountRequest.timeout` (from
   `MountEngine.mount(mountTimeout:)` / `--timeout`, default 15 s), polls `MountTable` between
   completion checks, and cancels at the deadline; never wait synchronously for the callback on the
-  main thread.
+  main thread. The queue passed to `NetFSMountURLAsync` must be process-lifetime
+  (`NetFSClient.completionQueue`): NetFS keeps that pointer and dispatches the delayed completion
+  onto it, so a per-call queue is freed when `mount` returns at `.appeared` and the app dies with
+  `EXC_ARM_DA_ALIGN` in `__NAConnectToServerStart_block_invoke` (docs §5.30). NetFS copies the
+  option dictionaries and the block; only the queue needs the longer lifetime.
 - An untrusted HTTPS certificate is refused by `TLSTrust.verifySystemTrust` before NetFS is called
   (`WebDAVBackend` runs it only for `https`). Never hand NetFS a certificate the system does not
   trust: it ignores `kNAUIOptionNoUI`, spawns `webdav_cert_ui`, and a click there accepts the
