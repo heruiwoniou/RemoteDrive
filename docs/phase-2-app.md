@@ -98,7 +98,8 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 26/26 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or WebDAV/CLI log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected by the certificate preflight (non-zero exit, an "untrusted certificate" error, no `webdav_cert_ui` helper and no sub-mount) |
 | FTP integration (phase 4) | `Scripts/vm-phase4-ftp-test.sh` passes 17/17 checks against a local pyftpdlib server: the mount is always read-only and `nobrowse`, listing/reading work, writes are rejected, neither `ps` nor the FTP log contains the credential, and unmount leaves no `ftpfs_agent` |
 | Quit regression (multi-protocol branch) | `Scripts/vm-quit-test.sh 3` passes 3/3 rounds with the two SSH autoConnect connections (one read-only): the app exits in 0.46–2.37 s, the helper removes both sub-mounts, leaves an empty run directory and detaches the volume, and no sshfs/helper/`--dontbrowse` strays remain |
-| Unit tests | `swift test` passes all 216 tests (available after accepting the Xcode 27.2 license) |
+| Unit tests | `swift test` passes all 224 tests (available after accepting the Xcode 27.2 license) |
+| Manual GUI pass (phase 4 editor, AX-driven) | "Add Connection" opens the editor sheet; choosing WebDAV sets port 443, path `/`, shows "Use HTTPS" (on) and a password field, and hides Connection Method/Authentication; choosing FTP sets port 21, shows the plaintext warning, forces "Mount Read-Only" on and disabled, and hides HTTPS; switching back to SSH restores port 22 and `~/`, re-enables the toggle, and clears read-only; the status-menu AX tree contains 「环境准备…」; launching with `-AppleLanguages "(zh-Hans)"` localizes the same sheet. The pass found two untranslated labels, fixed in §5.29. The setup-page "Continue (No SSH Needed)" path was not exercised: the guest already has FUSE-T/sshfs and removing them needs admin rights |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
@@ -1108,6 +1109,23 @@ Tests: `StaleStateReconcilerTests.nativeMountsGetALongerUnmountBudget` and
 quit → relaunch round with an autoConnect WebDAV and an autoConnect read-only FTP connection (see
 `docs/phase-4-spike.md` and the fix report) now leaves no sub-mounts, agents, or run state behind.
 
+### 5.29 A localized literal without an en.lproj entry renders as Chinese in the English UI
+
+**Problem**: the connection editor uses Chinese literals as localization keys (`Text("端口")`), and
+SwiftUI treats a string literal in `Text`/`Toggle`/`TextField`/`Picker` as a `LocalizedStringKey`.
+When `en.lproj/Localizable.strings` has no entry, the key itself is shown. The Phase 4 WebDAV rows
+added 「使用 HTTPS」 and 「路径」 without English entries, so the English editor showed two Chinese
+labels between English ones. The unit tests and the CLI/VM scripts never open that sheet, so nothing
+caught it until the manual GUI pass.
+
+**Solution**: `"使用 HTTPS" = "Use HTTPS";` and `"路径" = "Path";` in
+`Resources/en.lproj/Localizable.strings`; the zh table lists both keys as well. Rule for new UI: every
+new localized literal needs an `en.lproj` entry (the `zh-Hans` entry is optional when the translation
+equals the key, but keep it for symmetry).
+
+**Verification**: the AX-driven GUI pass (§4) shows "Use HTTPS" and "Path" in the English editor and
+使用 HTTPS / 路径 in the Chinese one.
+
 ## 6. Known Gaps
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual
   logout verification.
@@ -1130,8 +1148,9 @@ quit → relaunch round with an autoConnect WebDAV and an autoConnect read-only 
   case the mount stays stuck for about a minute first; during that time accessing the dead mount may
   still block (FUSE-T behavior; the app cannot avoid it).
 - **Localization coverage**: UI chrome, statuses, alerts, preferences, and the editor follow the system
-  language; low-level mount/session error details are still Chinese, and the menu-bar *menu* itself was
-  not re-verified in AX (the status item still has no name, see §5.4).
+  language; low-level mount/session error details are still Chinese. The status-menu items were
+  listed through AX in the phase 4 GUI pass (「环境准备…」 included), but the setup page's "Continue
+  (No SSH Needed)" state still needs a guest without FUSE-T/sshfs.
 - **Finder Eject**: ejecting the parent volume is now handled by the DiskArbitration approval (§5.15):
   when there are connections it prompts and disconnects automatically, and the second eject succeeds.
   Ejecting a sub-mount by itself still fails (sub-mounts are not intercepted); use the app to

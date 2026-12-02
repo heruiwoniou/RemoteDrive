@@ -165,6 +165,8 @@
 "协议" = "Protocol";
 "FTP" = "FTP";
 "FTP 使用明文传输，请仅用于可信网络" = "FTP sends data in the clear; use it only on trusted networks";
+"使用 HTTPS" = "Use HTTPS";
+"路径" = "Path";
 "SFTP" = "SFTP";
 "连接方式" = "Connection Method";
 "手动填写" = "Enter manually";
