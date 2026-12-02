@@ -98,8 +98,8 @@ Automated results in the VM (macOS 26.6.2, unlocked session):
 | WebDAV integration (phase 4) | `Scripts/vm-phase4-webdav-test.sh` passes 26/26 checks against a local WsgiDAV server: mount reports MOUNTED, the sub-mount is `nobrowse`, write/read-back works, a read-only mount rejects writes, no process command line or WebDAV/CLI log contains the credential, unmount removes the sub-mount/state/mount point and leaves no `webdavfs_agent`, and a self-signed HTTPS server is rejected by the certificate preflight (non-zero exit, an "untrusted certificate" error, no `webdav_cert_ui` helper and no sub-mount) |
 | FTP integration (phase 4) | `Scripts/vm-phase4-ftp-test.sh` passes 17/17 checks against a local pyftpdlib server: the mount is always read-only and `nobrowse`, listing/reading work, writes are rejected, neither `ps` nor the FTP log contains the credential, and unmount leaves no `ftpfs_agent` |
 | Quit regression (multi-protocol branch) | `Scripts/vm-quit-test.sh 3` passes 3/3 rounds with the two SSH autoConnect connections (one read-only): the app exits in 0.46–2.37 s, the helper removes both sub-mounts, leaves an empty run directory and detaches the volume, and no sshfs/helper/`--dontbrowse` strays remain |
-| Unit tests | `swift test` passes all 224 tests (available after accepting the Xcode 27.2 license) |
-| Manual GUI pass (phase 4 editor, AX-driven) | "Add Connection" opens the editor sheet; choosing WebDAV sets port 443, path `/`, shows "Use HTTPS" (on) and a password field, and hides Connection Method/Authentication; choosing FTP sets port 21, shows the plaintext warning, forces "Mount Read-Only" on and disabled, and hides HTTPS; switching back to SSH restores port 22 and `~/`, re-enables the toggle, and clears read-only; the status-menu AX tree contains 「环境准备…」; launching with `-AppleLanguages "(zh-Hans)"` localizes the same sheet. The pass found two untranslated labels, fixed in §5.29. The setup-page "Continue (No SSH Needed)" path was not exercised: the guest already has FUSE-T/sshfs and removing them needs admin rights |
+| Unit tests | `swift test` passes all 228 tests (available after accepting the Xcode 27.2 license) |
+| Manual GUI pass (phase 4 editor, AX-driven) | "Add Connection" opens the editor sheet; choosing WebDAV sets port 443, path `/`, shows "Use HTTPS" (on) and a password field, and hides Connection Method/Authentication; choosing FTP sets port 21, shows the plaintext warning, forces "Mount Read-Only" on and disabled, and hides HTTPS; switching back to SSH restores port 22 and `~/`, re-enables the toggle, and clears read-only; the status-menu AX tree contains 「环境准备…」; launching with `-AppleLanguages "(zh-Hans)"` localizes the same sheet. The pass found two untranslated labels, fixed in §5.29. On a guest with FUSE-T/sshfs removed, a first launch with no connections shows the setup page and a working Continue (No SSH Needed); Continue opens the main window, a WebDAV connection added there mounts through the GUI, the status menu's Setup… now shows the setup page for a WebDAV-only list (with Done back to the list), and the volume row renders in English. That mount also exposed the missing NetFS completion-queue lifetime — the app crashed ~90 s after every successful GUI mount until §5.30 — and the pass found the unlocalized setup row described in §5.29 |
 | Password storage (ad-hoc build) | connecting with passkey no longer shows the system authorization dialog; the password is written to `Application Support/RemoteDrive/secrets/*.secret` (0600) and silently reused on the next connection |
 | umount path of quit cleanup | constructed a "sshfs is dead but the mount remains" scenario; the helper cleaned it successfully with `umount -f` (see §5.6) |
 | Login item switch | Open "设置" ("Settings") → check "登录时启动" ("Launch at login"): after checking, the status becomes `enabled` and shows "已启用…" (enabled…); after unchecking it returns to `notRegistered` ("未启用：登录后需要手动打开 RemoteDrive。" — not enabled: you need to open RemoteDrive manually after logging in.); quit the app and launch it again, and the switch is still on, showing that BTM has persisted it |
@@ -949,7 +949,11 @@ A first launch with no connections yet would otherwise be trapped on the setup p
 user only wants WebDAV/FTP. `SetupStatus.canContinueWithoutSSHDependencies(for:)` is true exactly
 when the volume is ready and the only missing pieces are the SSH dependencies; the setup page then
 offers a secondary 「继续（无需 SSH）」(Continue) button that sets the session-only
-`AppModel.setupDeferred`, and the menu's 「环境准备…」(Setup…) entry brings the page back.
+`AppModel.setupDeferred`. `SetupStatus.showsSetupPage(for:deferred:requested:)` decides what the window
+shows: the menu's 「环境准备…」(Setup…) sets `AppModel.setupRequested`, so it reaches the page even
+when the list is WebDAV/FTP-only and `isReady` is already true; once ready, the page shows
+「完成」(Done) to return to the list. Deferring only skips the SSH pair — a missing volume still keeps
+the setup page in front of the user.
 
 **Native credential**: NetFS has no connect-time prompt for either native protocol, so a saved
 credential is the only one a mount can use. The editor hides the 「保存到钥匙串」(Save to Keychain)
@@ -1126,6 +1130,37 @@ equals the key, but keep it for symmetry).
 **Verification**: the AX-driven GUI pass (§4) shows "Use HTTPS" and "Path" in the English editor and
 使用 HTTPS / 路径 in the Chinese one.
 
+The same pass found a second instance in code rather than in the tables: `SetupView.item(title:)` took
+a `String` and did `Text(title)`, which renders verbatim, so the volume row showed 「RemoteDrive 磁盘映像」
+in the English setup page even though `en.lproj` had the key. The helper now takes
+`LocalizedStringKey` for both title and detail; the English page shows "RemoteDrive Disk Image".
+The editor's validation errors (「主机名无效」) are still Chinese in the English UI; they are part of
+the low-level error text listed under Known Gaps.
+
+### 5.30 NetFS's delayed completion needs a process-lifetime dispatch queue
+
+**Problem**: `NetFSMountURLAsync` returns as soon as the mount is submitted, and its completion block
+can arrive about 90 seconds later (the same lag documented in §5.28). The app accepts the mount at
+`.appeared` and returns from `NetFSClient.mount`, so a locally created `DispatchQueue` passed to
+NetFS was released while NetFS still held its pointer. When the delayed block finally ran, NetFS
+dispatched it onto freed memory and the app died with `EXC_BAD_ACCESS (EXC_ARM_DA_ALIGN)` inside
+`__NAConnectToServerStart_block_invoke` (NetAuth), on `com.apple.root.default-qos`. Every successful
+GUI WebDAV mount crashed the app ~90 s later; the CLI tests missed it because the CLI process exits
+long before the callback. Crash reports: `RemoteDrive-2026-12-01-232438.ips` and
+`RemoteDrive-2026-12-01-234105.ips` (the earlier 03:38/03:42 reports have the same stack).
+
+**Diagnosis**: a standalone probe called `NetFSMountURLAsync` through `@_silgen_name` with a real
+`@convention(block)` callback and varied which objects stayed alive. With a local queue the probe died
+at ~90 s; with one process-lifetime queue it survived and received the callback. Keeping the option
+dictionaries or the block alive did not help, so NetFS copies those and only the queue must outlive
+the request.
+
+**Solution**: `NetFSClient.completionQueue` is a single `static let` queue for the process lifetime;
+the per-call queue is gone. Do not make it local again.
+
+**Verification**: build 49 on the VM, GUI WebDAV mount through the local WsgiDAV server, app still
+alive at +152 s (previously dead at 92 s) and no new crash report; `swift test` passes 228 tests.
+
 ## 6. Known Gaps
 - **Login item**: `SMAppService` is integrated (see §5.9); "auto-launch after login" still needs manual
   logout verification.
@@ -1147,10 +1182,9 @@ equals the key, but keep it for symmetry).
   checks run every 30 seconds, and the master needs two consecutive ticks to rebuild, so in the worst
   case the mount stays stuck for about a minute first; during that time accessing the dead mount may
   still block (FUSE-T behavior; the app cannot avoid it).
-- **Localization coverage**: UI chrome, statuses, alerts, preferences, and the editor follow the system
-  language; low-level mount/session error details are still Chinese. The status-menu items were
-  listed through AX in the phase 4 GUI pass (「环境准备…」 included), but the setup page's "Continue
-  (No SSH Needed)" state still needs a guest without FUSE-T/sshfs.
+- **Localization coverage**: UI chrome, statuses, alerts, preferences, the editor, and the setup page
+  follow the system language (the phase 4 GUI pass covered the setup page on a guest without
+  FUSE-T/sshfs); low-level mount/session and connection-validation error details are still Chinese.
 - **Finder Eject**: ejecting the parent volume is now handled by the DiskArbitration approval (§5.15):
   when there are connections it prompts and disconnects automatically, and the second eject succeeds.
   Ejecting a sub-mount by itself still fails (sub-mounts are not intercepted); use the app to

@@ -74,6 +74,19 @@ struct MountRequest {
 /// stat-ed or read: a half-built remote filesystem could block the first
 /// lookup forever.
 enum NetFSClient {
+    /// The queue NetFS submits its completion block on. It must outlive the
+    /// request: NetFS keeps the queue pointer and dispatches the block onto it
+    /// around 90 s later, after `mount` has already returned at `.appeared`.
+    /// A per-call queue is released at that return, and the delayed dispatch
+    /// then lands on freed memory — the app died with
+    /// `EXC_ARM_DA_ALIGN` in `__NAConnectToServerStart_block_invoke`
+    /// (`RemoteDrive-2026-12-01-234105.ips`). A standalone probe showed a
+    /// process-lifetime queue is the only object that needs to be retained:
+    /// NetFS copies the options and the block. See docs §5.30.
+    private static let completionQueue = DispatchQueue(
+        label: "com.remotedrive.netfs.mount"
+    )
+
     /// How the wait for NetFS ended.
     enum WaitOutcome: Equatable {
         /// The completion callback arrived with this status.
@@ -219,7 +232,6 @@ enum NetFSClient {
             : nil
 
         let completion = CompletionBox()
-        let queue = DispatchQueue(label: "com.remotedrive.netfs.mount")
         var requestID: AsyncRequestID?
 
         let initialStatus = NetFSMountURLAsync(
@@ -230,7 +242,7 @@ enum NetFSClient {
             openOptions,
             mountOptions,
             &requestID,
-            queue
+            Self.completionQueue
         ) { status, _, _ in
             completion.set(Int32(status))
         }

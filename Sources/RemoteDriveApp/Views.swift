@@ -69,6 +69,12 @@ struct SetupView: View {
                 }
                 if isReady {
                     Button("打开 RemoteDrive") { model.revealVolume() }
+                    // The menu's 「环境准备…」 can show this page while the
+                    // connections no longer need the SSH pair; "完成" is the way
+                    // back to the connection list.
+                    if model.setupRequested {
+                        Button("完成") { model.setupRequested = false }
+                    }
                 } else if model.setup.canContinueWithoutSSHDependencies(
                     for: model.connections
                 ) {
@@ -77,6 +83,7 @@ struct SetupView: View {
                     // instead of being trapped on the setup page.
                     Button("继续（无需 SSH）") {
                         model.setupDeferred = true
+                        model.setupRequested = false
                     }
                 }
             }
@@ -86,13 +93,19 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func item(ok: Bool, title: String, detail: String) -> some View {
+    /// `title` must stay a `LocalizedStringKey`: passing a `String` renders the
+    /// Chinese key verbatim in the English UI (docs §5.29).
+    private func item(
+        ok: Bool,
+        title: LocalizedStringKey,
+        detail: LocalizedStringKey
+    ) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                 .foregroundStyle(ok ? .green : .orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).fontWeight(.medium)
-                Text(LocalizedStringKey(detail))
+                Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -89,4 +89,63 @@ struct SetupStatusTests {
                 .canContinueWithoutSSHDependencies(for: [])
         )
     }
+
+    /// The "Setup…" menu item must reach the setup page even when the current
+    /// connections no longer need the SSH dependencies. With only WebDAV/FTP
+    /// connections `isReady` is true, so readiness alone cannot decide it.
+    @Test func theMenuRequestShowsTheSetupPageEvenWhenReady() {
+        #expect(
+            status(volume: true).showsSetupPage(
+                for: [connection(.webdav)],
+                deferred: false,
+                requested: true
+            )
+        )
+        #expect(
+            status(volume: true, fuseT: true, sshfs: true).showsSetupPage(
+                for: [connection(.ssh)],
+                deferred: false,
+                requested: true
+            )
+        )
+    }
+
+    @Test func aReadyNativeOnlyProfileShowsTheList() {
+        #expect(
+            !status(volume: true).showsSetupPage(
+                for: [connection(.webdav)],
+                deferred: false,
+                requested: false
+            )
+        )
+    }
+
+    @Test func missingSSHDependenciesShowTheSetupPageUntilDeferred() {
+        #expect(
+            status(volume: true).showsSetupPage(
+                for: [],
+                deferred: false,
+                requested: false
+            )
+        )
+        #expect(
+            !status(volume: true).showsSetupPage(
+                for: [],
+                deferred: true,
+                requested: false
+            )
+        )
+    }
+
+    @Test func deferringDoesNotHideARealBlocker() {
+        // Deferring only skips the SSH dependency pair; an unattached volume
+        // still keeps the setup page in front of the user.
+        #expect(
+            status(volume: false).showsSetupPage(
+                for: [connection(.webdav)],
+                deferred: true,
+                requested: false
+            )
+        )
+    }
 }

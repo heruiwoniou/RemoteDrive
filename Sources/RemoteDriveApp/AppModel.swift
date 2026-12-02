@@ -87,6 +87,24 @@ struct SetupStatus {
         guard requiresSSHDependencies(for: connections) else { return false }
         return !(fuseTInstalled && sshfsInstalled)
     }
+
+    /// Whether the window shows the setup page instead of the connection list.
+    ///
+    /// `requested` is the menu's 「环境准备…」: it must reach the setup page even
+    /// when readiness no longer depends on the SSH pair (a WebDAV/FTP-only list
+    /// makes `isReady` true), otherwise there is no way to install FUSE-T for a
+    /// later SSH connection. `deferred` is the session-only "Continue (No SSH
+    /// Needed)" choice and only skips the dependency rows it was allowed to
+    /// skip; a missing volume still keeps the setup page in front of the user.
+    func showsSetupPage(
+        for connections: [Connection],
+        deferred: Bool,
+        requested: Bool
+    ) -> Bool {
+        if requested { return true }
+        guard !isReady(for: connections) else { return false }
+        return !(deferred && canContinueWithoutSSHDependencies(for: connections))
+    }
 }
 
 @MainActor
@@ -105,6 +123,10 @@ final class AppModel: ObservableObject {
     /// SSH dependencies are missing. Never persisted, so the setup page is back
     /// on the next launch unless the dependencies are installed.
     @Published var setupDeferred = false
+    /// Session-only: the menu's 「环境准备…」 asked for the setup page. Readiness
+    /// alone cannot decide it once only WebDAV/FTP connections exist — see
+    /// `SetupStatus.showsSetupPage`.
+    @Published var setupRequested = false
     @Published var pendingHostKey: HostKeyPrompt?
     @Published var pendingSecret: SecretPrompt?
     @Published var lastError: String?
